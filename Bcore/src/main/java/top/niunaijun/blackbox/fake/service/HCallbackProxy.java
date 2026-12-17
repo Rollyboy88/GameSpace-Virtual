@@ -33,6 +33,7 @@ import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.IInjectHook;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
@@ -144,11 +145,15 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
         ProxyActivityRecord stubRecord = ProxyActivityRecord.create(intent);
         ActivityInfo activityInfo = stubRecord.mActivityInfo;
+        LaunchTrace.log(TAG, "handleLaunchActivity activityInfo=" + activityInfo
+                + " appConfig=" + (BActivityThread.getAppConfig() != null)
+                + " isInit=" + BActivityThread.currentActivityThread().isInit());
         if (activityInfo != null) {
             if (BActivityThread.getAppConfig() == null) {
                 BlackBoxCore.getBActivityManager().restartProcess(activityInfo.packageName, activityInfo.processName, stubRecord.mUserId);
 
                 Intent launchIntentForPackage = BlackBoxCore.getBPackageManager().getLaunchIntentForPackage(activityInfo.packageName, stubRecord.mUserId);
+                LaunchTrace.log(TAG, "restarted process, launchIntent=" + launchIntentForPackage);
                 intent.setExtrasClassLoader(this.getClass().getClassLoader());
                 ProxyActivityRecord.saveStub(intent, launchIntentForPackage, stubRecord.mActivityInfo, stubRecord.mActivityRecord, stubRecord.mUserId);
                 if (BuildCompat.isPie()) {
@@ -164,8 +169,14 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             }
             
             if (!BActivityThread.currentActivityThread().isInit()) {
-                BActivityThread.currentActivityThread().bindApplication(activityInfo.packageName,
-                        activityInfo.processName);
+                try {
+                    BActivityThread.currentActivityThread().bindApplication(activityInfo.packageName,
+                            activityInfo.processName);
+                } catch (Throwable t) {
+                    LaunchTrace.log(TAG, "bindApplication failed for " + activityInfo.packageName
+                            + "/" + activityInfo.processName, t);
+                    throw t instanceof RuntimeException ? (RuntimeException) t : new RuntimeException(t);
+                }
                 return true;
             }
 

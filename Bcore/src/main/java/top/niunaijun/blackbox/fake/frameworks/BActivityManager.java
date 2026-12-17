@@ -9,6 +9,7 @@ import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.RemoteException;
 
+import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.system.ServiceManager;
 import top.niunaijun.blackbox.core.system.am.IBActivityManagerService;
@@ -17,6 +18,7 @@ import top.niunaijun.blackbox.entity.UnbindRecord;
 import top.niunaijun.blackbox.entity.am.PendingResultData;
 import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
 import top.niunaijun.blackbox.entity.am.RunningServiceInfo;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 
 
@@ -84,46 +86,82 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
         }
     }
 
-    public void startActivity(Intent intent, int userId) {
+    /**
+     * @return null on dispatch success, otherwise a detailed error message.
+     */
+    public String startActivity(Intent intent, int userId) {
         int retryCount = 0;
         final int maxRetries = 3;
-        
+        String lastError = "ActivityManager service unavailable";
+
         while (retryCount < maxRetries) {
             try {
                 IBActivityManagerService service = getService();
                 if (service != null) {
-                    service.startActivity(intent, userId);
-                    return; 
+                    Bundle result = service.startActivity(intent, userId);
+                    if (result == null) {
+                        lastError = "ActivityManager returned null result";
+                        LaunchTrace.log(TAG, "startActivity null result attempt " + (retryCount + 1));
+                    } else {
+                        String error = result.getString("error");
+                        if (error != null) {
+                            LaunchTrace.log(TAG, "startActivity service error: " + error);
+                            return error;
+                        }
+                        Intent deferred = result.getParcelable("startIntent");
+                        if (deferred != null) {
+                            LaunchTrace.log(TAG, "starting deferred proxy from caller process: "
+                                    + deferred.getComponent());
+                            try {
+                                BlackBoxCore.getContext().startActivity(deferred);
+                            } catch (Throwable t) {
+                                LaunchTrace.log(TAG, "deferred proxy start failed in caller", t);
+                                return "Proxy activity start failed: " + t;
+                            }
+                        }
+                        return null;
+                    }
                 } else {
+                    lastError = "ActivityManager service null";
                     Slog.w(TAG, "ActivityManager service is null, retry " + (retryCount + 1) + "/" + maxRetries);
-                    
+                    LaunchTrace.log(TAG, "ActivityManager service null, retry " + (retryCount + 1));
+
                     try {
-                        Thread.sleep(200 * (retryCount + 1)); 
+                        Thread.sleep(200 * (retryCount + 1));
                     } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
                         break;
                     }
                 }
             } catch (DeadObjectException e) {
+                lastError = "ActivityManager service died: " + e.getMessage();
                 Slog.w(TAG, "ActivityManager service died, clearing cache and retrying " + (retryCount + 1) + "/" + maxRetries);
-                clearServiceCache(); 
+                LaunchTrace.log(TAG, "ActivityManager DeadObjectException", e);
+                clearServiceCache();
                 try {
-                    Thread.sleep(100); 
+                    Thread.sleep(100);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     break;
                 }
             } catch (RemoteException e) {
+                lastError = "RemoteException: " + e.getMessage();
                 Slog.e(TAG, "RemoteException in startActivity", e);
-                break; 
+                LaunchTrace.log(TAG, "RemoteException in startActivity", e);
+                break;
             } catch (Exception e) {
+                lastError = "startActivity exception: " + e;
                 Slog.e(TAG, "Unexpected error in startActivity", e);
+                LaunchTrace.log(TAG, "Unexpected error in startActivity", e);
                 break;
             }
             retryCount++;
         }
-        
-        Slog.e(TAG, "Failed to start activity after " + maxRetries + " retries");
+
+        String msg = "Failed to start activity after " + maxRetries + " retries (" + lastError + ")";
+        Slog.e(TAG, msg);
+        LaunchTrace.log(TAG, msg);
+        return msg;
     }
 
     public int startActivityAms(int userId, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, Bundle options) {

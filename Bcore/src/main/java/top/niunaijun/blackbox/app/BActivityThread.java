@@ -76,6 +76,7 @@ import top.niunaijun.blackbox.fake.delegate.ContentProviderDelegate;
 
 import top.niunaijun.blackbox.fake.hook.HookManager;
 import top.niunaijun.blackbox.fake.service.HCallbackProxy;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Reflector;
 import top.niunaijun.blackbox.utils.SafeContextWrapper;
 import top.niunaijun.blackbox.utils.GlobalContextWrapper;
@@ -173,6 +174,8 @@ public class BActivityThread extends IBActivityThread.Stub {
 
     public void initProcess(AppConfig appConfig) {
         synchronized (mConfigLock) {
+            LaunchTrace.log(TAG, "initProcess pkg=" + (appConfig != null ? appConfig.packageName : null)
+                    + " process=" + (appConfig != null ? appConfig.processName : null));
             if (this.mAppConfig != null && !this.mAppConfig.packageName.equals(appConfig.packageName)) {
                 
                 throw new RuntimeException("reject init process: " + appConfig.processName + ", this process is : " + this.mAppConfig.processName);
@@ -358,6 +361,8 @@ public class BActivityThread extends IBActivityThread.Stub {
     public synchronized void handleBindApplication(String packageName, String processName) {
         if (isInit())
             return;
+        LaunchTrace.log(TAG, "handleBindApplication begin pkg=" + packageName + " process=" + processName
+                + " userId=" + getUserId());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // Must run before the guest application (or any WebView it may create) is initialized.
             String webViewSuffix = getUserId() + ":" + packageName + ":" + processName;
@@ -386,6 +391,7 @@ public class BActivityThread extends IBActivityThread.Stub {
         if (packageInfo == null || packageInfo.applicationInfo == null) {
             Slog.e(TAG, "handleBindApplication: PackageInfo is null for pkg=" + packageName
                     + ", vUserId=" + virtualUserId + ", hostUserId=" + hostUserId);
+            LaunchTrace.log(TAG, "handleBindApplication failed: PackageInfo null for " + packageName);
             return;
         }
         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
@@ -505,8 +511,11 @@ public class BActivityThread extends IBActivityThread.Stub {
             HookManager.get().checkEnv(HCallbackProxy.class);
         } catch (Exception e) {
             Slog.e(TAG, "Critical error in handleBindApplication", e);
+            LaunchTrace.log(TAG, "Critical error in handleBindApplication pkg=" + packageName
+                    + " process=" + processName, e);
             throw new RuntimeException("Unable to makeApplication", e);
         }
+        LaunchTrace.log(TAG, "handleBindApplication success pkg=" + packageName + " process=" + processName);
     }
     
     

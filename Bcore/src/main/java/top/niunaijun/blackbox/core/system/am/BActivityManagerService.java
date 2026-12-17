@@ -26,6 +26,7 @@ import top.niunaijun.blackbox.entity.am.PendingResultData;
 import top.niunaijun.blackbox.entity.am.ReceiverData;
 import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
 import top.niunaijun.blackbox.entity.am.RunningServiceInfo;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 
 import static android.content.pm.PackageManager.GET_META_DATA;
@@ -333,18 +334,37 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     }
 
     @Override
-    public void startActivity(Intent intent, int userId) {
-        UserSpace userSpace = getOrCreateSpaceLocked(userId);
-        synchronized (userSpace.mStack) {
-            userSpace.mStack.startActivityLocked(userId, intent, null, null, null, -1, -1, null);
+    public Bundle startActivity(Intent intent, int userId) {
+        Bundle result = new Bundle();
+        try {
+            LaunchTrace.log(TAG, "startActivity userId=" + userId + " intent=" + intent);
+            UserSpace userSpace = getOrCreateSpaceLocked(userId);
+            synchronized (userSpace.mStack) {
+                Intent deferred = userSpace.mStack.startActivityFromHost(
+                        userId, intent, null, null, null, -1, -1, null);
+                if (deferred != null) {
+                    result.putParcelable("startIntent", deferred);
+                }
+            }
+        } catch (Throwable t) {
+            String msg = t.getMessage() != null ? t.getMessage() : t.toString();
+            LaunchTrace.log(TAG, "startActivity failed: " + msg, t);
+            result.putString("error", msg);
         }
+        return result;
     }
 
     @Override
     public int startActivityAms(int userId, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, Bundle options) throws RemoteException {
         UserSpace space = getOrCreateSpaceLocked(userId);
         synchronized (space.mStack) {
-            return space.mStack.startActivityLocked(userId, intent, resolvedType, resultTo, resultWho, requestCode, flags, options);
+            try {
+                LaunchTrace.log(TAG, "startActivityAms userId=" + userId + " intent=" + intent);
+                return space.mStack.startActivityLocked(userId, intent, resolvedType, resultTo, resultWho, requestCode, flags, options);
+            } catch (Throwable t) {
+                LaunchTrace.log(TAG, "startActivityAms failed", t);
+                return -1;
+            }
         }
     }
 
@@ -352,7 +372,12 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     public int startActivities(int userId, Intent[] intent, String[] resolvedType, IBinder resultTo, Bundle options) throws RemoteException {
         UserSpace space = getOrCreateSpaceLocked(userId);
         synchronized (space.mStack) {
-            return space.mStack.startActivitiesLocked(userId, intent, resolvedType, resultTo, options);
+            try {
+                return space.mStack.startActivitiesLocked(userId, intent, resolvedType, resultTo, options);
+            } catch (Throwable t) {
+                LaunchTrace.log(TAG, "startActivities failed", t);
+                return -1;
+            }
         }
     }
 

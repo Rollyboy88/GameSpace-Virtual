@@ -57,6 +57,7 @@ import top.niunaijun.blackbox.fake.frameworks.BUserManager;
 import top.niunaijun.blackbox.fake.hook.HookManager;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.ShellUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.SimpleCrashFix;
@@ -851,6 +852,8 @@ public class BlackBoxCore extends ClientConfiguration {
 
         sContext = context;
         mClientConfiguration = clientConfiguration;
+        LaunchTrace.init(context);
+        LaunchTrace.log(TAG, "doAttachBaseContext pkg=" + safePackageName(context));
         
         
         installSystemHooks();
@@ -866,6 +869,7 @@ public class BlackBoxCore extends ClientConfiguration {
         } else {
             mProcessType = ProcessType.BAppClient;
         }
+        LaunchTrace.log(TAG, "processType=" + mProcessType + " process=" + processName);
         if (BlackBoxCore.get().isBlackProcess()) {
             BEnvironment.load();
             if (processName.endsWith("p0")) {
@@ -1037,11 +1041,22 @@ public class BlackBoxCore extends ClientConfiguration {
         return BRActivityThread.get().currentActivityThread();
     }
 
-    public void startActivity(Intent intent, int userId) {
+    /**
+     * @return null when the launch request was dispatched, otherwise a detailed error.
+     */
+    public String startActivity(Intent intent, int userId) {
         if (mClientConfiguration.isEnableLauncherActivity()) {
-            LauncherActivity.launch(intent, userId);
+            return LauncherActivity.launch(intent, userId);
         } else {
-            getBActivityManager().startActivity(intent, userId);
+            return getBActivityManager().startActivity(intent, userId);
+        }
+    }
+
+    private static String safePackageName(Context context) {
+        try {
+            return context != null ? context.getPackageName() : "null-context";
+        } catch (Throwable t) {
+            return "?";
         }
     }
 
@@ -1114,31 +1129,74 @@ public class BlackBoxCore extends ClientConfiguration {
     }
 
     public boolean launchApk(String packageName, int userId) {
-        onBeforeMainLaunchApk(packageName, userId);
-        
-        
+        return launchApkDetailed(packageName, userId) == null;
+    }
+
+    /**
+     * Launches a virtual app and returns a detailed error string when the
+     * request could not be dispatched. Async failures are recorded in
+     * {@link LaunchTrace} and shown/exported from the UI.
+     *
+     * @return null on successful dispatch, otherwise the failure reason.
+     */
+    public String launchApkDetailed(String packageName, int userId) {
+        LaunchTrace.log(TAG, "launchApkDetailed begin pkg=" + packageName + " userId=" + userId);
+        try {
+            onBeforeMainLaunchApk(packageName, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "onBeforeMainLaunchApk failed", t);
+        }
+
+        if (packageName == null || packageName.isEmpty()) {
+            LaunchTrace.log(TAG, "launch failed: empty package name");
+            return "Package name empty hai";
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (!hasAllFilesAccess()) {
                 Slog.w(TAG, "All files access not granted for launching: " + packageName);
-                
+                LaunchTrace.log(TAG, "WARN all files access not granted");
+
                 for (AppLifecycleCallback callback : mAppLifecycleCallbacks) {
                     if (callback.onStoragePermissionNeeded(packageName, userId)) {
-                        
                         Slog.d(TAG, "Launch cancelled - host app handling permission request");
-                        return false;
+                        LaunchTrace.log(TAG, "launch cancelled: host requested storage permission");
+                        return "All Files Access permission chahiye";
                     }
                 }
-                
+
                 Slog.w(TAG, "Launching without all files access - some file operations may fail");
             }
         }
 
-        Intent launchIntentForPackage = getBPackageManager().getLaunchIntentForPackage(packageName, userId);
-        if (launchIntentForPackage == null) {
-            return false;
+        Intent launchIntentForPackage;
+        try {
+            launchIntentForPackage = getBPackageManager().getLaunchIntentForPackage(packageName, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "getLaunchIntentForPackage threw", t);
+            return "Launch intent resolve failed: " + t;
         }
-        startActivity(launchIntentForPackage, userId);
-        return true;
+        if (launchIntentForPackage == null) {
+            LaunchTrace.log(TAG, "launch failed: launch intent is null for " + packageName);
+            return "Launch intent nahi mila (app container me installed/launchable hai?)";
+        }
+        LaunchTrace.log(TAG, "launch intent=" + launchIntentForPackage
+                + " component=" + launchIntentForPackage.getComponent()
+                + " flags=0x" + Integer.toHexString(launchIntentForPackage.getFlags()));
+
+        String error;
+        try {
+            error = startActivity(launchIntentForPackage, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "startActivity threw", t);
+            error = "startActivity failed: " + t;
+        }
+        if (error != null) {
+            LaunchTrace.log(TAG, "launch dispatch failed: " + error);
+            return error;
+        }
+        LaunchTrace.log(TAG, "launch dispatch accepted for " + packageName);
+        return null;
     }
     public boolean isInstalled(String packageName, int userId) {
         return getBPackageManager().isInstalled(packageName, userId);

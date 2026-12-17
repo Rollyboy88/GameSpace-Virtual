@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.entity.AppConfig;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.compat.BundleCompat;
 
 
@@ -24,15 +25,30 @@ public class ProxyContentProvider extends ContentProvider {
     @Nullable
     @Override
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
-        if (method.equals("_Black_|_init_process_")) {
-            assert extras != null;
-            extras.setClassLoader(AppConfig.class.getClassLoader());
-            AppConfig appConfig = extras.getParcelable(AppConfig.KEY);
-            BlackBoxCore.currentActivityThread().initProcess(appConfig);
+        if ("_Black_|_init_process_".equals(method)) {
+            try {
+                if (extras == null) {
+                    LaunchTrace.log("ProxyContentProvider", "init_process called with null extras");
+                    return null;
+                }
+                extras.setClassLoader(AppConfig.class.getClassLoader());
+                AppConfig appConfig = extras.getParcelable(AppConfig.KEY);
+                if (appConfig == null) {
+                    LaunchTrace.log("ProxyContentProvider", "init_process called with null AppConfig");
+                    return null;
+                }
+                LaunchTrace.log("ProxyContentProvider", "init_process pkg=" + appConfig.packageName
+                        + " process=" + appConfig.processName + " bpid=" + appConfig.bpid);
+                BlackBoxCore.currentActivityThread().initProcess(appConfig);
 
-            Bundle bundle = new Bundle();
-            BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
-            return bundle;
+                Bundle bundle = new Bundle();
+                BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());
+                return bundle;
+            } catch (Throwable t) {
+                LaunchTrace.log("ProxyContentProvider", "init_process failed", t);
+                throw t instanceof RuntimeException ? (RuntimeException) t
+                        : new RuntimeException("init_process failed: " + t, t);
+            }
         }
         return super.call(method, arg, extras);
     }

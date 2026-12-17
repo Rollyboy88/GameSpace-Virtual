@@ -28,6 +28,7 @@ import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.ApplicationThreadCompat;
 import top.niunaijun.blackbox.utils.compat.BundleCompat;
@@ -41,15 +42,29 @@ public class BProcessManagerService implements ISystemService {
     private final Map<Integer, Map<String, ProcessRecord>> mProcessMap = new HashMap<>();
     private final List<ProcessRecord> mPidsSelfLocked = new ArrayList<>();
     private final Object mProcessLock = new Object();
+    private static volatile String sLastProcessError;
+
+    public static String getLastProcessError() {
+        return sLastProcessError;
+    }
+
+    private static void setLastProcessError(String error) {
+        sLastProcessError = error;
+        LaunchTrace.log(TAG, "process error: " + error);
+    }
 
     public static BProcessManagerService get() {
         return sBProcessManagerService;
     }
 
     public ProcessRecord startProcessLocked(String packageName, String processName, int userId, int bpid, int callingPid) {
+        LaunchTrace.log(TAG, "startProcessLocked pkg=" + packageName + " process=" + processName
+                + " userId=" + userId + " bpid=" + bpid + " callingPid=" + callingPid);
         ApplicationInfo info = BPackageManagerService.get().getApplicationInfo(packageName, 0, userId);
-        if (info == null)
+        if (info == null) {
+            setLastProcessError("getApplicationInfo returned null for " + packageName + " userId=" + userId);
             return null;
+        }
         ProcessRecord app;
         int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
         synchronized (mProcessLock) {
@@ -72,6 +87,7 @@ public class BProcessManagerService implements ISystemService {
                 Slog.d(TAG, "init bUid = " + buid + ", bPid = " + bpid);
             }
             if (bpid == -1) {
+                setLastProcessError("No processes available (all proxy slots busy)");
                 throw new RuntimeException("No processes available");
             }
             app = new ProcessRecord(info, processName);
@@ -93,19 +109,34 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(app);
                 app = null;
             } else {
-                app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                String stubProcess = ProxyManifest.getProcessName(app.bpid);
+                app.pid = getPid(BlackBoxCore.getContext(), stubProcess);
+                LaunchTrace.log(TAG, "process bound bpid=" + app.bpid + " pid=" + app.pid
+                        + " stubProcess=" + stubProcess + " guestProcess=" + processName);
+                if (app.pid <= 0) {
+                    LaunchTrace.log(TAG, "WARN could not resolve pid for " + stubProcess
+                            + " (process may still be starting)");
+                }
             }
         }
         return app;
     }
 
     private int getUsingBPidL() {
-        ActivityManager manager = (ActivityManager) BlackBoxCore.getContext().getSystemService(Context.ACTIVITY_SERVICE);
-        List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = manager.getRunningAppProcesses();
         Set<Integer> usingPs = new HashSet<>();
-        for (ActivityManager.RunningAppProcessInfo runningAppProcess : runningAppProcesses) {
-            int i = parseBPid(runningAppProcess.processName);
-            usingPs.add(i);
+        try {
+            ActivityManager manager = (ActivityManager) BlackBoxCore.getContext().getSystemService(Context.ACTIVITY_SERVICE);
+            List<ActivityManager.RunningAppProcessInfo> runningAppProcesses =
+                    manager != null ? manager.getRunningAppProcesses() : null;
+            if (runningAppProcesses != null) {
+                for (ActivityManager.RunningAppProcessInfo runningAppProcess : runningAppProcesses) {
+                    usingPs.add(parseBPid(runningAppProcess.processName));
+                }
+            } else {
+                LaunchTrace.log(TAG, "WARN getRunningAppProcesses returned null, assuming no proxy slots in use");
+            }
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "WARN getRunningAppProcesses failed, assuming no proxy slots in use", t);
         }
         for (int i = 0; i < ProxyManifest.FREE_COUNT; i++) {
             if (usingPs.contains(i)) {
@@ -148,17 +179,27 @@ public class BProcessManagerService implements ISystemService {
 
     private boolean initAppProcessL(ProcessRecord record) {
         Log.d(TAG, "initProcess: " + record.processName);
+        LaunchTrace.log(TAG, "initAppProcessL authority=" + record.getProviderAuthority()
+                + " guestProcess=" + record.processName + " bpid=" + record.bpid);
         AppConfig appConfig = record.getClientConfig();
         Bundle bundle = new Bundle();
         bundle.putParcelable(AppConfig.KEY, appConfig);
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
+        if (init == null) {
+            setLastProcessError("ProxyContentProvider call returned null for "
+                    + record.getProviderAuthority() + " (process :p" + record.bpid + " did not respond)");
+            return false;
+        }
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
         if (appThread == null || !appThread.isBinderAlive()) {
+            setLastProcessError("App thread binder missing/dead from "
+                    + record.getProviderAuthority() + " (process :p" + record.bpid + ")");
             return false;
         }
         attachClientL(record, appThread);
 
         createProc(record);
+        LaunchTrace.log(TAG, "initAppProcessL success for " + record.processName);
         return true;
     }
 
@@ -304,7 +345,11 @@ public class BProcessManagerService implements ISystemService {
     public static int getPid(Context context, String processName) {
         try {
             ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-            List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = manager.getRunningAppProcesses();
+            List<ActivityManager.RunningAppProcessInfo> runningAppProcesses =
+                    manager != null ? manager.getRunningAppProcesses() : null;
+            if (runningAppProcesses == null) {
+                return -1;
+            }
             for (ActivityManager.RunningAppProcessInfo runningAppProcess : runningAppProcesses) {
                 if (runningAppProcess.processName.equals(processName)) {
                     return runningAppProcess.pid;

@@ -11,6 +11,7 @@ import androidx.annotation.Nullable;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.R;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 import android.util.Log;
 import android.widget.ImageView;
@@ -26,7 +27,10 @@ public class LauncherActivity extends Activity {
     public static final String KEY_USER_ID = "launch_user_id";
     private boolean isRunning = false;
 
-    public static void launch(Intent intent, int userId) {
+    /**
+     * @return null when the splash was started, otherwise a detailed error.
+     */
+    public static String launch(Intent intent, int userId) {
         try {
             Intent splash = new Intent();
             splash.setClass(BlackBoxCore.getContext(), LauncherActivity.class);
@@ -40,8 +44,12 @@ public class LauncherActivity extends Activity {
             splash.putExtra(LauncherActivity.KEY_USER_ID, userId);
             BlackBoxCore.getContext().startActivity(splash);
             Slog.d(TAG, "LauncherActivity.launch() called for package: " + pkg);
-        } catch (Exception e) {
+            LaunchTrace.log(TAG, "splash started for " + pkg + " userId=" + userId);
+            return null;
+        } catch (Throwable e) {
             Slog.e(TAG, "Error in LauncherActivity.launch()", e);
+            LaunchTrace.log(TAG, "splash start failed", e);
+            return "Splash start failed: " + e;
         }
     }
 
@@ -180,24 +188,36 @@ public class LauncherActivity extends Activity {
         new Thread(() -> {
             try {
                 Slog.d(TAG, "Starting app launch in background thread");
-                
+                LaunchTrace.log(TAG, "launch thread begin intent=" + launchIntent
+                        + " component=" + launchIntent.getComponent() + " userId=" + userId);
                 
                 Thread.sleep(100);
                 
-                
-                BlackBoxCore.getBActivityManager().startActivity(launchIntent, userId);
-                
+                String error = BlackBoxCore.getBActivityManager().startActivity(launchIntent, userId);
+                if (error != null) {
+                    Slog.e(TAG, "Failed to launch app: " + error);
+                    LaunchTrace.log(TAG, "launch failed: " + error);
+                    runOnUiThread(() -> {
+                        try {
+                            android.widget.Toast.makeText(this,
+                                    "Launch failed: " + error,
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        } catch (Exception ignored) {
+                        }
+                    });
+                    return;
+                }
                 Slog.d(TAG, "App launch initiated successfully");
-            } catch (Exception e) {
+                LaunchTrace.log(TAG, "launch dispatched successfully");
+            } catch (Throwable e) {
                 Slog.e(TAG, "Error launching app", e);
-                
-                
+                LaunchTrace.log(TAG, "launch thread crashed", e);
                 runOnUiThread(() -> {
                     try {
-                        
-                        Slog.e(TAG, "Failed to launch app: " + e.getMessage());
-                    } catch (Exception uiException) {
-                        Slog.e(TAG, "Error showing error message", uiException);
+                        android.widget.Toast.makeText(this,
+                                "Launch failed: " + e,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    } catch (Exception ignored) {
                     }
                 });
             }

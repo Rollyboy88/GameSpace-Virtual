@@ -38,6 +38,7 @@ import top.niunaijun.blackbox.proxy.ProxyActivity;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.utils.ComponentUtils;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.ActivityManagerCompat;
 
@@ -51,6 +52,11 @@ public class ActivityStack {
     private final ActivityManager mAms;
     private final Map<Integer, TaskRecord> mTasks = new LinkedHashMap<>();
     private final Set<ActivityRecord> mLaunchingActivities = new HashSet<>();
+    // Set only while handling a host-initiated launch. When true, a new-task
+    // proxy activity intent is handed back to the foreground caller process so
+    // that Android 14+/16 background activity launch restrictions are avoided.
+    private boolean mDeferHostStart = false;
+    private Intent mDeferredHostStartIntent;
 
     public static final int LAUNCH_TIME_OUT = 0;
     private final Handler mHandler = new Handler(Looper.getMainLooper()) {
@@ -93,16 +99,49 @@ public class ActivityStack {
         return 0;
     }
 
+    /**
+     * Host-initiated launch entry used by BActivityManagerService.
+     * Returns a proxy activity intent that the caller must start itself
+     * (foreground BAL-safe), or null when the activity was started directly.
+     */
+    public Intent startActivityFromHost(int userId, Intent intent, String resolvedType, IBinder resultTo,
+                                        String resultWho, int requestCode, int flags, Bundle options) {
+        mDeferHostStart = true;
+        mDeferredHostStartIntent = null;
+        try {
+            startActivityLocked(userId, intent, resolvedType, resultTo, resultWho, requestCode, flags, options);
+            return mDeferredHostStartIntent;
+        } finally {
+            mDeferHostStart = false;
+            mDeferredHostStartIntent = null;
+        }
+    }
+
     public int startActivityLocked(int userId, Intent intent, String resolvedType, IBinder resultTo, String resultWho, int requestCode, int flags, Bundle options) {
+        if (intent == null) {
+            LaunchTrace.log(TAG, "startActivityLocked failed: intent is null");
+            throw new IllegalArgumentException("Intent null hai");
+        }
         synchronized (mTasks) {
             synchronizeTasks();
         }
 
-        ResolveInfo resolveInfo = BPackageManagerService.get().resolveActivity(intent, GET_ACTIVITIES, resolvedType, userId);
+        ResolveInfo resolveInfo = null;
+        try {
+            resolveInfo = BPackageManagerService.get().resolveActivity(intent, GET_ACTIVITIES, resolvedType, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "resolveActivity threw for " + intent, t);
+            throw new RuntimeException("Activity resolve failed: " + t, t);
+        }
         if (resolveInfo == null || resolveInfo.activityInfo == null) {
-            return 0;
+            String msg = "Activity resolve nahi hui: " + intent + " (component=" + intent.getComponent() + ")";
+            LaunchTrace.log(TAG, msg);
+            throw new RuntimeException(msg);
         }
         Log.d(TAG, "startActivityLocked : " + resolveInfo.activityInfo);
+        LaunchTrace.log(TAG, "resolved " + resolveInfo.activityInfo.packageName + "/"
+                + resolveInfo.activityInfo.name + " process=" + resolveInfo.activityInfo.processName
+                + " launchMode=" + resolveInfo.activityInfo.launchMode + " userId=" + userId);
         ActivityInfo activityInfo = resolveInfo.activityInfo;
 
         ActivityRecord sourceRecord = findActivityRecordByToken(userId, resultTo);
@@ -142,7 +181,11 @@ public class ActivityStack {
             return startActivityInNewTaskLocked(userId, intent, activityInfo, resultTo, launchModeFlags);
         }
         
-        mAms.moveTaskToFront(taskRecord.id, 0);
+        try {
+            mAms.moveTaskToFront(taskRecord.id, 0);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "moveTaskToFront failed for task " + taskRecord.id, t);
+        }
 
         boolean notStartToFront = false;
         if (clearTop || singleTop || clearTask) {
@@ -185,7 +228,7 @@ public class ActivityStack {
         }
 
         if (singleTop && !clearTop) {
-            if (ComponentUtils.intentFilterEquals(topActivityRecord.intent, intent)) {
+            if (topActivityRecord != null && ComponentUtils.intentFilterEquals(topActivityRecord.intent, intent)) {
                 newIntentRecord = topActivityRecord;
             } else {
                 synchronized (mLaunchingActivities) {
@@ -200,7 +243,7 @@ public class ActivityStack {
         }
 
         if (activityInfo.launchMode == ActivityInfo.LAUNCH_SINGLE_TASK && !clearTop) {
-            if (ComponentUtils.intentFilterEquals(topActivityRecord.intent, intent)) {
+            if (topActivityRecord != null && ComponentUtils.intentFilterEquals(topActivityRecord.intent, intent)) {
                 newIntentRecord = topActivityRecord;
             } else {
                 ActivityRecord record = findActivityRecordByComponentName(userId, ComponentUtils.toComponentName(activityInfo));
@@ -260,19 +303,38 @@ public class ActivityStack {
 
     private void deliverNewIntentLocked(ActivityRecord activityRecord, Intent intent) {
         try {
+            if (activityRecord.processRecord == null || activityRecord.processRecord.bActivityThread == null) {
+                LaunchTrace.log(TAG, "deliverNewIntent skipped: process not attached for " + activityRecord.component);
+                return;
+            }
             activityRecord.processRecord.bActivityThread.handleNewIntent(activityRecord.token, intent);
         } catch (RemoteException e) {
-            e.printStackTrace();
+            LaunchTrace.log(TAG, "deliverNewIntent failed", e);
         }
     }
 
     private Intent startActivityProcess(int userId, Intent intent, ActivityInfo
             info, ActivityRecord record) {
+        LaunchTrace.log(TAG, "startActivityProcess pkg=" + info.packageName + " process=" + info.processName
+                + " userId=" + userId + " callingPid=" + Binder.getCallingPid());
         ProxyActivityRecord stubRecord = new ProxyActivityRecord(userId, info, intent, record);
-        ProcessRecord targetApp = BProcessManagerService.get().startProcessLocked(info.packageName, info.processName, userId, -1, Binder.getCallingPid());
-        if (targetApp == null) {
-            throw new RuntimeException("Unable to create process, name:" + info.name);
+        ProcessRecord targetApp;
+        try {
+            targetApp = BProcessManagerService.get().startProcessLocked(info.packageName, info.processName, userId, -1, Binder.getCallingPid());
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "startProcessLocked threw for " + info.packageName + "/" + info.processName, t);
+            throw new RuntimeException("Process start failed (" + info.packageName + "/" + info.processName + "): " + t, t);
         }
+        if (targetApp == null) {
+            String reason = BProcessManagerService.getLastProcessError();
+            String msg = "Unable to create process, name:" + info.name + " pkg=" + info.packageName
+                    + " process=" + info.processName
+                    + (reason != null ? " reason=" + reason : "");
+            LaunchTrace.log(TAG, msg);
+            throw new RuntimeException(msg);
+        }
+        LaunchTrace.log(TAG, "process ready bpid=" + targetApp.bpid + " pid=" + targetApp.pid
+                + " process=" + targetApp.processName);
         return getStartStubActivityIntentInner(intent, targetApp.bpid, userId, stubRecord, info);
     }
 
@@ -286,7 +348,18 @@ public class ActivityStack {
         shadow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         shadow.addFlags(launchMode);
 
-        BlackBoxCore.getContext().startActivity(shadow);
+        if (mDeferHostStart) {
+            mDeferredHostStartIntent = shadow;
+            LaunchTrace.log(TAG, "deferring proxy start to host caller: " + shadow.getComponent());
+            return 0;
+        }
+        try {
+            LaunchTrace.log(TAG, "starting proxy from :black: " + shadow.getComponent());
+            BlackBoxCore.getContext().startActivity(shadow);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "startActivity(shadow) failed from :black", t);
+            throw new RuntimeException("Proxy activity start failed: " + t, t);
+        }
         return 0;
     }
 
@@ -294,6 +367,12 @@ public class ActivityStack {
                                           IBinder resultTo, String resultWho, int requestCode, int flags,
                                           Bundle options,
                                           int userId, ActivityRecord sourceRecord, ActivityInfo activityInfo, int launchMode) {
+        if (sourceRecord == null || sourceRecord.processRecord == null
+                || sourceRecord.processRecord.appThread == null) {
+            LaunchTrace.log(TAG, "no attached source task/process, falling back to new task for "
+                    + activityInfo.name);
+            return startActivityInNewTaskLocked(userId, intent, activityInfo, resultTo, launchMode);
+        }
         ActivityRecord selfRecord = newActivityRecord(intent, activityInfo, resultTo, userId);
         Intent shadow = startActivityProcess(userId, intent, activityInfo, selfRecord);
         shadow.setAction(UUID.randomUUID().toString());
@@ -538,16 +617,34 @@ public class ActivityStack {
 
     @SuppressWarnings("deprecation")
     private void synchronizeTasks() {
-        List<ActivityManager.RecentTaskInfo> recentTasks = mAms.getRecentTasks(100, 0);
-        Map<Integer, TaskRecord> newTacks = new LinkedHashMap<>();
-        for (int i = recentTasks.size() - 1; i >= 0; i--) {
-            ActivityManager.RecentTaskInfo next = recentTasks.get(i);
-            TaskRecord taskRecord = mTasks.get(next.id);
-            if (taskRecord == null)
-                continue;
-            newTacks.put(next.id, taskRecord);
+        List<ActivityManager.RecentTaskInfo> recentTasks;
+        try {
+            if (mAms == null) {
+                return;
+            }
+            recentTasks = mAms.getRecentTasks(100, 0);
+        } catch (Throwable t) {
+            // Android 16+ can deny/throw on getRecentTasks for background processes.
+            // Task pruning is only an optimization; never block launches because of it.
+            LaunchTrace.log(TAG, "synchronizeTasks skipped (getRecentTasks failed): " + t);
+            return;
         }
-        mTasks.clear();
-        mTasks.putAll(newTacks);
+        if (recentTasks == null) {
+            return;
+        }
+        try {
+            Map<Integer, TaskRecord> newTacks = new LinkedHashMap<>();
+            for (int i = recentTasks.size() - 1; i >= 0; i--) {
+                ActivityManager.RecentTaskInfo next = recentTasks.get(i);
+                TaskRecord taskRecord = mTasks.get(next.id);
+                if (taskRecord == null)
+                    continue;
+                newTacks.put(next.id, taskRecord);
+            }
+            mTasks.clear();
+            mTasks.putAll(newTacks);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "synchronizeTasks merge failed: " + t);
+        }
     }
 }

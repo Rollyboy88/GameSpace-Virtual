@@ -16,6 +16,7 @@ Flutter UI + BlackBox virtual engine. Non-rooted Android phone par apps ko ek vi
 - **Flutter UI** — CODEX MASTER RAJ VIRTUAL theme (logo header, poster background, app icons/version/size, quick-add for BGMI/PUBG/Free Fire/GameGuardian/X/Facebook)
 - **BlackBox engine** (Bcore) — no-root app virtualization, arm64-v8a + armeabi-v7a
 - **Android 16/17 hardening** — 16 KB ELF alignment, Chromium linker reservation hook, path normalization, libc file-open redirect hooks, server keep-alive bound service, WhiteBox crash fixes
+- **Launch diagnostics** — launch failure par detailed error dialog + process-shared launch trace; header ke bug icon se trace + logcat snapshot `Downloads/logs/` me export
 
 ## Build (GitHub Actions)
 

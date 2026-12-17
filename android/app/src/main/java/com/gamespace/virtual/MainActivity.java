@@ -38,6 +38,7 @@ import io.flutter.plugin.common.MethodChannel;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "gamespace/engine";
@@ -91,14 +92,15 @@ public class MainActivity extends FlutterActivity {
                 }
                 case "launchApp": {
                     String pkg = call.argument("package");
-                    boolean ok = false;
-                    try {
-                        ok = pkg != null && BlackBoxCore.get().launchApk(pkg, USER_ID);
-                    } catch (Throwable t) {
-                        result.error("LAUNCH_ERROR", String.valueOf(t.getMessage()), null);
-                        return;
-                    }
-                    result.success(ok);
+                    runAsync(result, () -> launchApp(pkg));
+                    break;
+                }
+                case "launchTrace":
+                    runAsync(result, LaunchTrace::read);
+                    break;
+                case "exportLogs": {
+                    Boolean includeLogcat = call.argument("logcat");
+                    runAsync(result, () -> exportLogs(includeLogcat == null || includeLogcat));
                     break;
                 }
                 case "permissionStatus":
@@ -125,6 +127,36 @@ public class MainActivity extends FlutterActivity {
         } catch (Throwable t) {
             result.error("ENGINE_ERROR", String.valueOf(t.getMessage()), null);
         }
+    }
+
+    private Map<String, Object> launchApp(String pkg) {
+        Map<String, Object> res = new HashMap<>();
+        String error = null;
+        try {
+            error = pkg == null ? "Package name empty hai"
+                    : BlackBoxCore.get().launchApkDetailed(pkg, USER_ID);
+        } catch (Throwable t) {
+            error = "Launch crashed: " + t;
+            LaunchTrace.log("MainActivity", "launchApp threw", t);
+        }
+        res.put("ok", error == null);
+        res.put("message", error == null ? "Launch request bhej diya" : error);
+        res.put("trace", LaunchTrace.read());
+        return res;
+    }
+
+    private Map<String, Object> exportLogs(boolean includeLogcat) {
+        Map<String, Object> res = new HashMap<>();
+        String path = null;
+        try {
+            path = LaunchTrace.exportLogs(this, includeLogcat);
+        } catch (Throwable t) {
+            LaunchTrace.log("MainActivity", "exportLogs threw", t);
+        }
+        res.put("success", path != null);
+        res.put("path", path);
+        res.put("message", path != null ? ("Logs export ho gaye: " + path) : "Logs export failed");
+        return res;
     }
 
     private void openImportPicker(MethodChannel.Result result) {

@@ -256,13 +256,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  void _toast(String message) {
+  void _toast(String message, {bool long = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
+        duration: Duration(seconds: long ? 6 : 3),
       ),
     );
   }
@@ -324,11 +324,87 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _launchApp(AppEntry app) async {
+    if (_busy.contains(app.packageName)) return;
+    setState(() => _busy.add(app.packageName));
     try {
-      final ok = await _engine.invokeMethod<bool>('launchApp', {'package': app.packageName});
-      if (ok != true) _toast('${app.name} launch nahi ho paya');
+      final res = await _engine.invokeMapMethod<String, dynamic>('launchApp', {'package': app.packageName});
+      final ok = res?['ok'] == true;
+      if (ok) {
+        _toast('${app.name} launch request bhej diya');
+      } else {
+        final message = res?['message']?.toString() ?? 'Launch failed';
+        final trace = res?['trace']?.toString() ?? '';
+        _toast('${app.name}: $message', long: true);
+        if (mounted) _showLaunchFailure(app, message, trace);
+      }
     } on PlatformException catch (e) {
-      _toast('${app.name}: ${e.message ?? e.code}');
+      _toast('${app.name}: ${e.message ?? e.code}', long: true);
+    } finally {
+      if (mounted) setState(() => _busy.remove(app.packageName));
+    }
+  }
+
+  void _showLaunchFailure(AppEntry app, String message, String trace) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _cardSolid,
+        title: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Colors.redAccent, size: 22),
+            const SizedBox(width: 8),
+            Expanded(child: Text('${app.name} launch failed')),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+              const SizedBox(height: 10),
+              const Text('Launch trace', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _accent)),
+              const SizedBox(height: 6),
+              Container(
+                constraints: const BoxConstraints(maxHeight: 260),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    trace.isEmpty ? '(trace empty)' : trace,
+                    style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: Colors.white60),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _exportLogs();
+            },
+            child: const Text('Export logs'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportLogs() async {
+    try {
+      final res = await _engine.invokeMapMethod<String, dynamic>('exportLogs', {'logcat': true});
+      final path = res?['path']?.toString();
+      _toast(res?['success'] == true ? 'Logs: $path' : (res?['message']?.toString() ?? 'Export failed'), long: true);
+    } on PlatformException catch (e) {
+      _toast('Export: ${e.message ?? e.code}', long: true);
     }
   }
 
@@ -500,6 +576,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     child: CircularProgressIndicator(strokeWidth: 2.2, color: _accent),
                   )
                 : const Icon(Icons.file_upload_outlined, color: _accent),
+          ),
+          IconButton(
+            tooltip: 'Export logs',
+            onPressed: _exportLogs,
+            icon: const Icon(Icons.bug_report_outlined, color: Colors.white70),
           ),
           IconButton(
             tooltip: 'Refresh',

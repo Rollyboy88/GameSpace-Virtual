@@ -25,6 +25,7 @@ import top.niunaijun.blackbox.core.system.pm.IBPackageManagerService;
 import top.niunaijun.blackbox.entity.pm.InstallOption;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
 import top.niunaijun.blackbox.entity.pm.InstalledPackage;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.TransactionThrottler;
 
 
@@ -84,12 +85,29 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     }
 
     public Intent getLaunchIntentForPackage(String packageName, int userId) {
-        
-        if (shouldUseFallbackMode()) {
-            Log.w(TAG, "Using fallback launch intent for " + packageName + " due to service failures");
-            return createFallbackLaunchIntent(packageName);
+        LaunchTrace.log(TAG, "getLaunchIntentForPackage pkg=" + packageName + " userId=" + userId);
+
+        // Always try to bind/create the virtual package service first. The old
+        // code checked isServiceHealthy() before ever calling getService(),
+        // which is false on the very first launch and forced the host fallback.
+        IBPackageManagerService service = getService();
+        if (service != null) {
+            transactionThrottler.reset();
         }
-        
+
+        Intent resolved = resolveVirtualLaunchIntent(packageName, userId);
+        if (resolved != null) {
+            LaunchTrace.log(TAG, "resolved virtual launch intent: " + resolved.getComponent());
+            return resolved;
+        }
+
+        Log.w(TAG, "Using fallback launch intent for " + packageName + " (virtual resolve failed)");
+        LaunchTrace.log(TAG, "virtual resolve failed (service=" + (service != null)
+                + ", failures=" + transactionThrottler.getFailureCount() + "), using host fallback");
+        return createFallbackLaunchIntent(packageName);
+    }
+
+    private Intent resolveVirtualLaunchIntent(String packageName, int userId) {
         Intent intentToResolve = new Intent(Intent.ACTION_MAIN);
         intentToResolve.addCategory(Intent.CATEGORY_INFO);
         intentToResolve.setPackage(packageName);
@@ -98,9 +116,7 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
                 intentToResolve.resolveTypeIfNeeded(BlackBoxCore.getContext().getContentResolver()),
                 userId);
 
-        
         if (ris == null || ris.size() <= 0) {
-            
             intentToResolve.removeCategory(Intent.CATEGORY_INFO);
             intentToResolve.addCategory(Intent.CATEGORY_LAUNCHER);
             intentToResolve.setPackage(packageName);
@@ -126,10 +142,12 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
             Intent intent = BlackBoxCore.getContext().getPackageManager().getLaunchIntentForPackage(packageName);
             if (intent != null) {
                 intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                LaunchTrace.log(TAG, "host fallback launch intent: " + intent.getComponent());
                 return intent;
             }
         } catch (Exception e) {
             Log.w(TAG, "Fallback launch intent failed for " + packageName, e);
+            LaunchTrace.log(TAG, "host fallback launch intent failed", e);
         }
         
         
@@ -137,6 +155,7 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
         intent.setPackage(packageName);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        LaunchTrace.log(TAG, "implicit fallback launch intent for " + packageName);
         return intent;
     }
 

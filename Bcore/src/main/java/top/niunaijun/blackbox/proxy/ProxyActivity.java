@@ -13,6 +13,7 @@ import top.niunaijun.blackbox.fake.hook.HookManager;
 import top.niunaijun.blackbox.fake.service.HCallbackProxy;
 import top.niunaijun.blackbox.proxy.record.ProxyActivityRecord;
 import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
+import top.niunaijun.blackbox.utils.LaunchTrace;
 import top.niunaijun.blackbox.utils.Slog;
 
 
@@ -22,18 +23,26 @@ public class ProxyActivity extends Activity {
     
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        Log.d(TAG, "onCreate");
-        finish();
+        try {
+            super.onCreate(savedInstanceState);
+            Log.d(TAG, "onCreate");
+            LaunchTrace.log(TAG, "onCreate intent=" + getIntent());
+            finish();
 
-        HookManager.get().checkEnv(HCallbackProxy.class);
+            HookManager.get().checkEnv(HCallbackProxy.class);
 
 
-        ProxyActivityRecord record = ProxyActivityRecord.create(getIntent());
-        if (record.mTarget != null) {
-            record.mTarget.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());
-            startActivity(record.mTarget);
-            return;
+            ProxyActivityRecord record = ProxyActivityRecord.create(getIntent());
+            if (record.mTarget != null) {
+                record.mTarget.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());
+                LaunchTrace.log(TAG, "starting target " + record.mTarget.getComponent());
+                startActivity(record.mTarget);
+                return;
+            }
+            LaunchTrace.log(TAG, "no target in proxy record, nothing to start");
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "ProxyActivity onCreate failed", t);
+            throw t instanceof RuntimeException ? (RuntimeException) t : new RuntimeException(t);
         }
     }
 

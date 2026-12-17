@@ -53,6 +53,9 @@ public class MainActivity extends FlutterActivity {
     private final Map<String, String> iconCache = new HashMap<>();
     private volatile long lastLaunchAt = 0;
     private volatile long lastExportAt = 0;
+    private volatile String lastLaunchedPkg;
+    private volatile int autoRelaunchCount = 0;
+    private static final int MAX_AUTO_RELAUNCH = 2;
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -76,6 +79,7 @@ public class MainActivity extends FlutterActivity {
         // after the launch (updates, restarts, exits) before it ages out.
         if (lastLaunchAt > lastExportAt) {
             mainHandler.postDelayed(() -> exportDiagnostics("resume"), 3000);
+            mainHandler.postDelayed(() -> checkAutoRelaunch("resume"), 4000);
         }
     }
 
@@ -138,6 +142,14 @@ public class MainActivity extends FlutterActivity {
     }
 
     private Map<String, Object> launchApp(String pkg) {
+        // Manual launch from the UI: reset the watchdog budget.
+        lastLaunchedPkg = pkg;
+        autoRelaunchCount = 0;
+        return doLaunchApp(pkg);
+    }
+
+    private Map<String, Object> doLaunchApp(String pkg) {
+        lastLaunchedPkg = pkg;
         Map<String, Object> res = new HashMap<>();
         String error = null;
         try {
@@ -172,6 +184,54 @@ public class MainActivity extends FlutterActivity {
         // Two windows: early startup and the slow update/restart phase.
         mainHandler.postDelayed(() -> exportDiagnostics("20s"), 20000);
         mainHandler.postDelayed(() -> exportDiagnostics("90s"), 90000);
+        // Watchdog: games often kill their own process to restart after an
+        // update. If the guest died shortly after launch, relaunch it (bounded).
+        mainHandler.postDelayed(() -> checkAutoRelaunch("35s"), 35000);
+        mainHandler.postDelayed(() -> checkAutoRelaunch("80s"), 80000);
+    }
+
+    private void checkAutoRelaunch(String reason) {
+        executor.execute(() -> {
+            try {
+                String pkg = lastLaunchedPkg;
+                if (pkg == null) {
+                    return;
+                }
+                if (System.currentTimeMillis() - lastLaunchAt > 180000) {
+                    return;
+                }
+                String trace = LaunchTrace.read();
+                int attemptIdx = trace.lastIndexOf("LAUNCH-ATTEMPT " + pkg);
+                if (attemptIdx < 0) {
+                    return;
+                }
+                String after = trace.substring(attemptIdx);
+                int dieIdx = after.lastIndexOf("onProcessDie guest=" + pkg);
+                if (dieIdx < 0) {
+                    return;
+                }
+                if (after.substring(dieIdx).contains("LAUNCH-ATTEMPT")) {
+                    return;
+                }
+                if (autoRelaunchCount >= MAX_AUTO_RELAUNCH) {
+                    LaunchTrace.log("MainActivity",
+                            "auto-relaunch limit reached pkg=" + pkg + " reason=" + reason);
+                    return;
+                }
+                autoRelaunchCount++;
+                LaunchTrace.log("MainActivity", "auto-relaunch #" + autoRelaunchCount
+                        + " pkg=" + pkg + " reason=" + reason);
+                mainHandler.post(() -> {
+                    if (channel != null) {
+                        channel.invokeMethod("onLaunchStatus",
+                                "Game band ho gaya tha, dobara launch kar rahe hain...");
+                    }
+                });
+                doLaunchApp(pkg);
+            } catch (Throwable t) {
+                LaunchTrace.log("MainActivity", "checkAutoRelaunch failed", t);
+            }
+        });
     }
 
     private void exportDiagnostics(String reason) {

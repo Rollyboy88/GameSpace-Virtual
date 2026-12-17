@@ -237,6 +237,8 @@ public class BProcessManagerService implements ISystemService {
     }
 
     public void onProcessDie(ProcessRecord record) {
+        LaunchTrace.log(TAG, "onProcessDie guest=" + record.processName + " bpid=" + record.bpid
+                + " pid=" + record.pid);
         synchronized (mProcessLock) {
             record.kill();
             Map<String, ProcessRecord> process = mProcessMap.get(record.buid);

@@ -111,20 +111,32 @@ public final class ObbHelper {
      */
     public static void ensureExternalDataAvailable(String packageName, int userId) {
         try {
-            File real = new File(Environment.getExternalStorageDirectory(), "Android/data/" + packageName);
-            if (!real.isDirectory()) {
-                return;
-            }
             File virtual = BEnvironment.getExternalDataDir(packageName, userId);
             if (virtual == null) {
                 return;
             }
+            File real = new File(Environment.getExternalStorageDirectory(), "Android/data/" + packageName);
+            File source = hasReadableFiles(real) ? real : stagingDataDir(packageName);
+            String sourceName = source == real ? "real" : "staging";
+            if (!source.isDirectory()) {
+                return;
+            }
             long[] stats = new long[]{0, 0, 0};
-            mirrorTree(real, virtual, stats, 0);
-            LaunchTrace.log(TAG, "external data mirror done pkg=" + packageName
+            mirrorTree(source, virtual, stats, 0);
+            LaunchTrace.log(TAG, "external data mirror done pkg=" + packageName + " source=" + sourceName
                     + " copiedFiles=" + stats[0] + " copiedBytes=" + stats[1] + " skipped=" + stats[2]);
         } catch (Throwable t) {
             LaunchTrace.log(TAG, "ensureExternalDataAvailable failed", t);
+        }
+    }
+
+    /** Optional staging area for Android/data content: Download/CODEX_DATA/<pkg>. */
+    private static File stagingDataDir(String packageName) {
+        try {
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            return new File(downloads, "CODEX_DATA/" + packageName);
+        } catch (Throwable t) {
+            return null;
         }
     }
 

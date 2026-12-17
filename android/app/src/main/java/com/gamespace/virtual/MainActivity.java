@@ -51,6 +51,8 @@ public class MainActivity extends FlutterActivity {
     private MethodChannel channel;
     private MethodChannel.Result pendingImportResult;
     private final Map<String, String> iconCache = new HashMap<>();
+    private volatile long lastLaunchAt = 0;
+    private volatile long lastExportAt = 0;
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -69,6 +71,11 @@ public class MainActivity extends FlutterActivity {
                     channel.invokeMethod("onHostResume", null);
                 }
             });
+        }
+        // Returning from a game session: capture the full trace of what happened
+        // after the launch (updates, restarts, exits) before it ages out.
+        if (lastLaunchAt > lastExportAt) {
+            mainHandler.postDelayed(() -> exportDiagnostics("resume"), 3000);
         }
     }
 
@@ -161,12 +168,21 @@ public class MainActivity extends FlutterActivity {
      * longer has to find the export button themselves.
      */
     private void scheduleDiagnosticsExport() {
-        mainHandler.postDelayed(() -> executor.execute(() -> {
+        lastLaunchAt = System.currentTimeMillis();
+        // Two windows: early startup and the slow update/restart phase.
+        mainHandler.postDelayed(() -> exportDiagnostics("20s"), 20000);
+        mainHandler.postDelayed(() -> exportDiagnostics("90s"), 90000);
+    }
+
+    private void exportDiagnostics(String reason) {
+        executor.execute(() -> {
             try {
+                lastExportAt = System.currentTimeMillis();
                 // Always export after a launch attempt: even a "successful"
                 // dispatch can leave the game on a black screen, and the trace
                 // is the only durable evidence across guest processes.
                 String path = LaunchTrace.exportLogs(this, true);
+                LaunchTrace.log("MainActivity", "diagnostics exported (" + reason + "): " + path);
                 if (path != null) {
                     mainHandler.post(() -> {
                         if (channel != null) {
@@ -176,7 +192,7 @@ public class MainActivity extends FlutterActivity {
                 }
             } catch (Throwable ignored) {
             }
-        }), 18000);
+        });
     }
 
     private Map<String, Object> exportLogs(boolean includeLogcat) {

@@ -112,6 +112,22 @@ public class IOCore {
         try {
             ApplicationInfo packageInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, PackageManager.GET_META_DATA, BlackBoxCore.getUserId());
             int systemUserId = BlackBoxCore.getHostUserId();
+
+            // OBB rules go first: the native redirect uses first-prefix-match,
+            // so these must be registered before the generic /sdcard rule.
+            // Games keep their read-only assets in the real obb dir; inside the
+            // container /sdcard is redirected, so point obb access straight at it.
+            try {
+                File realObb = new File(Environment.getExternalStorageDirectory(), "Android/obb/" + packageName);
+                if (realObb.isDirectory()) {
+                    rule.put("/sdcard/Android/obb/" + packageName, realObb.getAbsolutePath());
+                    rule.put(String.format("/storage/emulated/%d/Android/obb/%s", systemUserId, packageName),
+                            realObb.getAbsolutePath());
+                    top.niunaijun.blackbox.utils.LaunchTrace.log("IOCore", "obb redirect -> " + realObb);
+                }
+            } catch (Throwable t) {
+                top.niunaijun.blackbox.utils.LaunchTrace.log("IOCore", "obb redirect setup failed", t);
+            }
             rule.put(String.format("/data/data/%s/lib", packageName), packageInfo.nativeLibraryDir);
             rule.put(String.format("/data/user/%d/%s/lib", systemUserId, packageName), packageInfo.nativeLibraryDir);
 

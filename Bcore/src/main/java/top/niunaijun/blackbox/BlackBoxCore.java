@@ -1170,7 +1170,10 @@ public class BlackBoxCore extends ClientConfiguration {
      * @return null on successful dispatch, otherwise the failure reason.
      */
     public String launchApkDetailed(String packageName, int userId) {
-        LaunchTrace.log(TAG, "launchApkDetailed begin pkg=" + packageName + " userId=" + userId);
+        LaunchTrace.log(TAG, "===== LAUNCH-ATTEMPT " + packageName + " userId=" + userId
+                + " time=" + System.currentTimeMillis() + " =====");
+        LaunchTrace.log(TAG, "allFilesAccess=" + hasAllFilesAccess()
+                + " storagePermission=" + hasStoragePermission());
         try {
             onBeforeMainLaunchApk(packageName, userId);
         } catch (Throwable t) {

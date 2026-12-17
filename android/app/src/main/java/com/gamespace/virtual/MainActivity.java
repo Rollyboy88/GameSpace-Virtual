@@ -163,14 +163,9 @@ public class MainActivity extends FlutterActivity {
     private void scheduleDiagnosticsExport() {
         mainHandler.postDelayed(() -> executor.execute(() -> {
             try {
-                String trace = LaunchTrace.read();
-                boolean failed = trace.contains("UNCAUGHT EXCEPTION")
-                        || trace.contains("Critical error")
-                        || trace.contains("failed")
-                        || trace.contains("Unable to create process");
-                if (!failed) {
-                    return;
-                }
+                // Always export after a launch attempt: even a "successful"
+                // dispatch can leave the game on a black screen, and the trace
+                // is the only durable evidence across guest processes.
                 String path = LaunchTrace.exportLogs(this, true);
                 if (path != null) {
                     mainHandler.post(() -> {

@@ -136,14 +136,17 @@ public final class ObbHelper {
             try {
                 File real = realObbDir(packageName);
                 if (real == null || !real.isDirectory()) {
-                    LaunchTrace.log(TAG, "no real obb dir for " + packageName);
+                    LaunchTrace.log(TAG, "no real obb dir for " + packageName + " (" + real + ")");
                     return;
                 }
                 File[] files = real.listFiles();
                 if (files == null || files.length == 0) {
-                    LaunchTrace.log(TAG, "real obb dir empty/unreadable for " + packageName);
+                    // Usually means missing storage permission for Android/obb.
+                    LaunchTrace.log(TAG, "real obb dir empty/unreadable for " + packageName
+                            + " canRead=" + real.canRead() + " listNull=" + (files == null));
                     return;
                 }
+                LaunchTrace.log(TAG, "real obb dir " + real + " files=" + files.length);
                 File virtual = virtualObbDir(packageName, userId);
                 if (virtual == null) {
                     return;

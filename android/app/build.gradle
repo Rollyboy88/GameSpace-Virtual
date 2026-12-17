@@ -37,8 +37,11 @@ android {
 
     buildTypes {
         release {
-            signingConfig (codexKeystore != null && !codexKeystore.isEmpty())
-                    ? signingConfigs.release : signingConfigs.debug
+            if (codexKeystore != null && !codexKeystore.isEmpty()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
             minifyEnabled false
             shrinkResources false
         }

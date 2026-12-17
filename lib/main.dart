@@ -345,15 +345,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _showLaunchFailure(AppEntry app, String message, String trace) {
+    _showTraceDialog('${app.name} launch failed', message, trace, error: true);
+  }
+
+  Future<void> _viewLogs() async {
+    try {
+      final trace = await _engine.invokeMethod<String>('launchTrace');
+      if (!mounted) return;
+      _showTraceDialog('Launch trace', 'Last launch steps (newest at bottom)', trace ?? '');
+    } on PlatformException catch (e) {
+      _toast('Trace: ${e.message ?? e.code}');
+    }
+  }
+
+  void _showTraceDialog(String title, String message, String trace, {bool error = false}) {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _cardSolid,
         title: Row(
           children: [
-            const Icon(Icons.error_outline, color: Colors.redAccent, size: 22),
+            Icon(error ? Icons.error_outline : Icons.bug_report_outlined,
+                color: error ? Colors.redAccent : _accent, size: 22),
             const SizedBox(width: 8),
-            Expanded(child: Text('${app.name} launch failed')),
+            Expanded(child: Text(title)),
           ],
         ),
         content: SizedBox(
@@ -578,8 +593,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 : const Icon(Icons.file_upload_outlined, color: _accent),
           ),
           IconButton(
-            tooltip: 'Export logs',
-            onPressed: _exportLogs,
+            tooltip: 'Launch trace / export logs',
+            onPressed: _viewLogs,
             icon: const Icon(Icons.bug_report_outlined, color: Colors.white70),
           ),
           IconButton(

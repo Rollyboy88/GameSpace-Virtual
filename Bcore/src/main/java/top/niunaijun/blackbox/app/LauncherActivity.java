@@ -204,6 +204,8 @@ public class LauncherActivity extends Activity {
                                     android.widget.Toast.LENGTH_LONG).show();
                         } catch (Exception ignored) {
                         }
+                        // Do not leave the splash stuck forever when the launch never starts.
+                        finish();
                     });
                     return;
                 }
@@ -219,6 +221,7 @@ public class LauncherActivity extends Activity {
                                 android.widget.Toast.LENGTH_LONG).show();
                     } catch (Exception ignored) {
                     }
+                    finish();
                 });
             }
         }, "AppLaunchThread").start();

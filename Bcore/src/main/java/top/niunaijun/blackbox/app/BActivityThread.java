@@ -173,9 +173,13 @@ public class BActivityThread extends IBActivityThread.Stub {
     }
 
     public void initProcess(AppConfig appConfig) {
+        if (appConfig == null) {
+            LaunchTrace.log(TAG, "initProcess rejected: null AppConfig");
+            throw new IllegalArgumentException("AppConfig null");
+        }
         synchronized (mConfigLock) {
-            LaunchTrace.log(TAG, "initProcess pkg=" + (appConfig != null ? appConfig.packageName : null)
-                    + " process=" + (appConfig != null ? appConfig.processName : null));
+            LaunchTrace.log(TAG, "initProcess pkg=" + appConfig.packageName
+                    + " process=" + appConfig.processName);
             if (this.mAppConfig != null && !this.mAppConfig.packageName.equals(appConfig.packageName)) {
                 
                 throw new RuntimeException("reject init process: " + appConfig.processName + ", this process is : " + this.mAppConfig.processName);
@@ -320,10 +324,16 @@ public class BActivityThread extends IBActivityThread.Stub {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             final ConditionVariable conditionVariable = new ConditionVariable();
             BlackBoxCore.get().getHandler().post(() -> {
-                
-                Object bindData = createBindApplicationData(packageName, processName);
-                handleBindApplication(packageName, processName);
-                conditionVariable.open();
+                try {
+                    Object bindData = createBindApplicationData(packageName, processName);
+                    handleBindApplication(packageName, processName);
+                } catch (Throwable t) {
+                    // Never leave the caller blocked forever if bind fails.
+                    LaunchTrace.log(TAG, "bindApplication on main thread failed", t);
+                    Slog.e(TAG, "bindApplication on main thread failed", t);
+                } finally {
+                    conditionVariable.open();
+                }
             });
             conditionVariable.block();
         } else {
@@ -403,7 +413,20 @@ public class BActivityThread extends IBActivityThread.Stub {
         Object boundApplication = BRActivityThread.get(BlackBoxCore.mainThread()).mBoundApplication();
 
         Context packageContext = createPackageContext(applicationInfo);
+        if (packageContext == null) {
+            LaunchTrace.log(TAG, "createPackageContext returned null, trying minimal context for "
+                    + applicationInfo.packageName);
+            packageContext = createMinimalPackageContext(applicationInfo);
+        }
+        if (packageContext == null) {
+            LaunchTrace.log(TAG, "no package context available for " + applicationInfo.packageName);
+            throw new RuntimeException("Unable to create package context for " + applicationInfo.packageName);
+        }
         Object loadedApk = BRContextImpl.get(packageContext).mPackageInfo();
+        if (loadedApk == null) {
+            LaunchTrace.log(TAG, "LoadedApk is null for " + applicationInfo.packageName);
+            throw new RuntimeException("LoadedApk is null for " + applicationInfo.packageName);
+        }
         BRLoadedApk.get(loadedApk)._set_mSecurityViolation(false);
         
         BRLoadedApk.get(loadedApk)._set_mApplicationInfo(applicationInfo);
@@ -430,7 +453,6 @@ public class BActivityThread extends IBActivityThread.Stub {
                 && new File(applicationInfo.nativeLibraryDir, "libchrome.so").isFile()) {
             NativeCore.enableChromiumLinkerReservationCompatibility(applicationInfo.nativeLibraryDir);
         }
-        assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
 
         AppBindData bindData = new AppBindData();
@@ -509,7 +531,9 @@ public class BActivityThread extends IBActivityThread.Stub {
             onAfterApplicationOnCreate(packageName, processName, application);
 
             HookManager.get().checkEnv(HCallbackProxy.class);
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Catch Errors too (UnsatisfiedLinkError, NoClassDefFoundError, AssertionError...)
+            // so native/lib loading failures are reported instead of killing the process silently.
             Slog.e(TAG, "Critical error in handleBindApplication", e);
             LaunchTrace.log(TAG, "Critical error in handleBindApplication pkg=" + packageName
                     + " process=" + processName, e);
@@ -1106,7 +1130,11 @@ public class BActivityThread extends IBActivityThread.Stub {
             }
         } finally {
             Binder.restoreCallingIdentity(origId);
-            ContentProviderDelegate.init();
+            try {
+                ContentProviderDelegate.init();
+            } catch (Throwable t) {
+                LaunchTrace.log(TAG, "ContentProviderDelegate.init failed", t);
+            }
         }
     }
 

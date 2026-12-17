@@ -154,6 +154,11 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
                 Intent launchIntentForPackage = BlackBoxCore.getBPackageManager().getLaunchIntentForPackage(activityInfo.packageName, stubRecord.mUserId);
                 LaunchTrace.log(TAG, "restarted process, launchIntent=" + launchIntentForPackage);
+                if (launchIntentForPackage == null) {
+                    // Avoid swapping a null intent into the launch item (would crash ActivityThread).
+                    LaunchTrace.log(TAG, "launch intent null after restart, letting proxy launch normally");
+                    return false;
+                }
                 intent.setExtrasClassLoader(this.getClass().getClassLoader());
                 ProxyActivityRecord.saveStub(intent, launchIntentForPackage, stubRecord.mActivityInfo, stubRecord.mActivityRecord, stubRecord.mUserId);
                 if (BuildCompat.isPie()) {

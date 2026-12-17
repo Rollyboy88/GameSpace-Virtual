@@ -1,0 +1,29 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+*.iml
+*.log
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/.cxx/
+android/app/debug/
+android/app/profile/
+android/app/release/
+.gradle/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.idsig
+
+# IDE
+.idea/
+.vscode/
+.DS_Store

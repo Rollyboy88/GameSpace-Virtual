@@ -1,0 +1,7 @@
+GameSpace
+Copyright (c) 2026 Rollyboy88
+
+This project includes virtual engine modules (Bcore, black-reflection, compiler)
+vendored from NewBlackbox (https://github.com/ALEX5402/NewBlackbox),
+originally based on BlackBox (https://github.com/FBlackBox/BlackBox).
+Those modules are licensed under the Apache License, Version 2.0.

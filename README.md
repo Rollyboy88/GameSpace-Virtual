@@ -9,9 +9,13 @@ Flutter UI + BlackBox virtual engine. Non-rooted Android phone par apps ko ek vi
 - **Phone Apps tab** — phone me installed user apps ki list, search ke saath
 - **Container tab** — virtual container me add kiye apps, Open / Remove
 - **Add to container** — ek tap me app clone (APK copy) container me
+- **Import APK / APKS** — file picker se `.apk` ya split `.apks` bundle import karke container me install
+- **Split APK support** — ABI/locale/density splits ka selection, split-aware classloader, base + split native libs copy
+- **GMS support** — container ke liye GMS install button/status
 - **Permissions panel** — All Files Access + Display over other apps (overlay) ke liye Grant buttons
 - **Flutter UI** — dark Material 3 UI
 - **BlackBox engine** (Bcore) — no-root app virtualization, arm64-v8a + armeabi-v7a
+- **Android 16/17 hardening** — 16 KB ELF alignment, Chromium linker reservation hook, path normalization, libc file-open redirect hooks, server keep-alive bound service, WhiteBox crash fixes
 
 ## Build (GitHub Actions)
 
@@ -32,16 +36,18 @@ Requirements: Flutter (stable), JDK 21, Android SDK (platform 36, build-tools 36
 
 1. Phone me **GameGuardian** aur **game** normally install karo.
 2. GameSpace kholo, permission banner me **All Files Access** aur **Display over other apps** grant karo.
-3. **Phone Apps** tab se GameGuardian aur game dono ko **Add** karo.
+3. **Phone Apps** tab se GameGuardian aur game dono ko **Add** karo. Agar game/GG split APK ya `.apks` bundle me hai to **Container** tab me **Import APK / APKS** button use karo.
 4. **Container** tab me pehle **GameGuardian** open karo, phir game open karo.
 5. GG ka floating menu game ke upar overlay permission ke saath dikhega.
+6. Agar game ko Google Play services chahiye to **Container** tab me **Install GMS** button dabao.
 
 ## Important notes / limitations
 
 - Non-root virtual container hai. Kuch games (anti-cheat / native protection wale) virtual space me chalne se mana kar sakte hain — ye engine/game par depend karta hai.
 - GameGuardian ka kaam karna bhi uske version aur virtual-space support par depend karta hai; is app me GG bundled nahi hai.
-- Sirf APK base file clone hoti hai (split APK / app bundle wale apps ke liye alag handling chahiye).
-- `targetSdk 28` rakha gaya hai kyunki BlackBox engine legacy storage/package visibility behaviour par kaam karta hai.
+- Split APK / `.apks` import supported hai, lekin har app bundle variant (custom splits, asset packs, obb) guaranteed nahi hai.
+- Host app `targetSdk 28` par hai kyunki BlackBox engine legacy storage/package visibility behaviour par kaam karta hai; `compileSdk 36` + Android 16/17 runtime hardening included hai. Runtime testing Android 16/17 physical device par zaroori hai.
+- Release APK debug keystore se signed hai; production distribution ke liye apna release keystore use karo.
 - Ye project sirf personal/educational use ke liye hai; game ke terms of service follow karna tumhari zimmedari hai.
 
 ## Credits / License

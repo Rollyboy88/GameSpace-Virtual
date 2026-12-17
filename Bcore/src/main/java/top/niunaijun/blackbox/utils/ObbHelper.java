@@ -1,0 +1,180 @@
+package top.niunaijun.blackbox.utils;
+
+import android.os.Build;
+import android.os.Environment;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+import top.niunaijun.blackbox.core.env.BEnvironment;
+
+/**
+ * Makes a game's real OBB assets visible inside the virtual space.
+ *
+ * The virtual storage redirects /sdcard to the host app's private external
+ * root, so a guest game that ships its assets in Android/obb/<pkg> cannot see
+ * them (BGMI shows "Download failed because the resources could not be found").
+ * We mirror each real OBB file into the virtual OBB directory, preferring a
+ * symlink and falling back to a copy.
+ */
+public final class ObbHelper {
+    private static final String TAG = "ObbHelper";
+    private static final Object LOCK = new Object();
+
+    private ObbHelper() {
+    }
+
+    private static File realObbDir(String packageName) {
+        try {
+            return new File(Environment.getExternalStorageDirectory(), "Android/obb/" + packageName);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static File virtualObbDir(String packageName, int userId) {
+        try {
+            return BEnvironment.getExternalObbDir(packageName, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "virtual obb dir unavailable", t);
+            return null;
+        }
+    }
+
+    /** True when a real OBB exists that is not yet mirrored into the virtual space. */
+    public static boolean needsPrepare(String packageName, int userId) {
+        try {
+            File real = realObbDir(packageName);
+            if (real == null || !real.isDirectory()) {
+                return false;
+            }
+            File[] files = real.listFiles();
+            if (files == null) {
+                return false;
+            }
+            File virtual = virtualObbDir(packageName, userId);
+            if (virtual == null) {
+                return false;
+            }
+            for (File src : files) {
+                if (!src.isFile()) {
+                    continue;
+                }
+                File dst = new File(virtual, src.getName());
+                if (!dst.exists() || dst.length() != src.length()) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "needsPrepare failed", t);
+        }
+        return false;
+    }
+
+    public static void ensureObbAvailable(String packageName, int userId) {
+        synchronized (LOCK) {
+            try {
+                File real = realObbDir(packageName);
+                if (real == null || !real.isDirectory()) {
+                    LaunchTrace.log(TAG, "no real obb dir for " + packageName);
+                    return;
+                }
+                File[] files = real.listFiles();
+                if (files == null || files.length == 0) {
+                    LaunchTrace.log(TAG, "real obb dir empty/unreadable for " + packageName);
+                    return;
+                }
+                File virtual = virtualObbDir(packageName, userId);
+                if (virtual == null) {
+                    return;
+                }
+                if (!virtual.exists() && !virtual.mkdirs()) {
+                    LaunchTrace.log(TAG, "cannot create virtual obb dir " + virtual);
+                    return;
+                }
+                for (File src : files) {
+                    if (!src.isFile()) {
+                        continue;
+                    }
+                    mirror(src, new File(virtual, src.getName()));
+                }
+            } catch (Throwable t) {
+                LaunchTrace.log(TAG, "ensureObbAvailable failed", t);
+            }
+        }
+    }
+
+    private static void mirror(File src, File dst) {
+        long srcLen = src.length();
+        try {
+            if (dst.exists() && dst.length() == srcLen && canRead(dst)) {
+                LaunchTrace.log(TAG, "obb already available: " + dst.getName());
+                return;
+            }
+            if (dst.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dst.delete();
+            }
+            boolean ok = false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    java.nio.file.Files.createSymbolicLink(dst.toPath(), src.toPath());
+                    ok = canRead(dst);
+                    if (!ok) {
+                        LaunchTrace.log(TAG, "obb symlink not readable, falling back to copy: " + dst);
+                        //noinspection ResultOfMethodCallIgnored
+                        dst.delete();
+                    }
+                } catch (Throwable t) {
+                    LaunchTrace.log(TAG, "obb symlink failed, falling back to copy: " + t);
+                }
+            }
+            if (!ok) {
+                long start = System.currentTimeMillis();
+                copy(src, dst);
+                long took = System.currentTimeMillis() - start;
+                ok = dst.length() == srcLen;
+                LaunchTrace.log(TAG, "obb copied " + src.getName() + " (" + srcLen + " bytes) in "
+                        + took + "ms ok=" + ok);
+            } else {
+                LaunchTrace.log(TAG, "obb linked " + src.getName() + " -> " + src);
+            }
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "obb mirror failed for " + src.getName(), t);
+        }
+    }
+
+    private static boolean canRead(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[4];
+            int n = in.read(buf);
+            return n >= 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void copy(File src, File dst) throws Exception {
+        byte[] buffer = new byte[1024 * 1024];
+        long total = 0;
+        long lastLog = 0;
+        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(dst))) {
+            int len;
+            while ((len = in.read(buffer)) != -1) {
+                out.write(buffer, 0, len);
+                total += len;
+                if (total - lastLog >= 256L * 1024L * 1024L) {
+                    lastLog = total;
+                    LaunchTrace.log(TAG, "obb copy progress " + total + " bytes");
+                }
+            }
+            out.flush();
+        }
+    }
+}

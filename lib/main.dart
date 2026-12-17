@@ -98,6 +98,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         await _checkPermission();
       } else if (call.method == 'onDiagnosticsSaved') {
         _toast('Logs saved: ${call.arguments}', long: true);
+      } else if (call.method == 'onLaunchStatus') {
+        _toast('${call.arguments}', long: true);
       }
       return null;
     });

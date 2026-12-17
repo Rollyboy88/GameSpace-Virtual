@@ -39,6 +39,7 @@ import io.flutter.plugin.common.MethodChannel;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
 import top.niunaijun.blackbox.utils.LaunchTrace;
+import top.niunaijun.blackbox.utils.ObbHelper;
 
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "gamespace/engine";
@@ -133,6 +134,14 @@ public class MainActivity extends FlutterActivity {
         Map<String, Object> res = new HashMap<>();
         String error = null;
         try {
+            if (pkg != null && ObbHelper.needsPrepare(pkg, USER_ID)) {
+                mainHandler.post(() -> {
+                    if (channel != null) {
+                        channel.invokeMethod("onLaunchStatus",
+                                "Game resources (OBB) prepare ho rahe hain... launch thoda slow hoga");
+                    }
+                });
+            }
             error = pkg == null ? "Package name empty hai"
                     : BlackBoxCore.get().launchApkDetailed(pkg, USER_ID);
         } catch (Throwable t) {

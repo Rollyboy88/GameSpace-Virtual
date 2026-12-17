@@ -58,6 +58,7 @@ import top.niunaijun.blackbox.fake.hook.HookManager;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 import top.niunaijun.blackbox.utils.FileUtils;
 import top.niunaijun.blackbox.utils.LaunchTrace;
+import top.niunaijun.blackbox.utils.ObbHelper;
 import top.niunaijun.blackbox.utils.ShellUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.SimpleCrashFix;
@@ -1196,6 +1197,14 @@ public class BlackBoxCore extends ClientConfiguration {
 
                 Slog.w(TAG, "Launching without all files access - some file operations may fail");
             }
+        }
+
+        // Games like BGMI keep their assets in Android/obb/<pkg>. Inside the
+        // virtual space /sdcard is redirected, so mirror the real OBB first.
+        try {
+            ObbHelper.ensureObbAvailable(packageName, userId);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "OBB prepare failed for " + packageName, t);
         }
 
         Intent launchIntentForPackage;

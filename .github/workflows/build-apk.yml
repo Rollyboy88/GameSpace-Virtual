@@ -41,7 +41,18 @@ jobs:
       - name: Get Flutter dependencies
         run: flutter pub get
 
+      - name: Prepare signing keystore
+        run: |
+          echo "$CODEX_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/codex.jks"
+          echo "CODEX_KEYSTORE_PATH=$RUNNER_TEMP/codex.jks" >> "$GITHUB_ENV"
+        env:
+          CODEX_KEYSTORE_BASE64: ${{ secrets.CODEX_KEYSTORE_BASE64 }}
+
       - name: Build release APK
+        env:
+          CODEX_KEYSTORE_PASSWORD: ${{ secrets.CODEX_KEYSTORE_PASSWORD }}
+          CODEX_KEY_ALIAS: ${{ secrets.CODEX_KEY_ALIAS }}
+          CODEX_KEY_PASSWORD: ${{ secrets.CODEX_KEY_PASSWORD }}
         run: flutter build apk --release
 
       - name: Upload APK artifact

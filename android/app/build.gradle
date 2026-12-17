@@ -21,9 +21,24 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    // Stable signing key so APK updates install over the previous build.
+    // CI provides the keystore via secrets; local builds fall back to debug.
+    def codexKeystore = System.getenv("CODEX_KEYSTORE_PATH")
+    if (codexKeystore != null && !codexKeystore.isEmpty()) {
+        signingConfigs {
+            release {
+                storeFile file(codexKeystore)
+                storePassword System.getenv("CODEX_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("CODEX_KEY_ALIAS")
+                keyPassword System.getenv("CODEX_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            signingConfig (codexKeystore != null && !codexKeystore.isEmpty())
+                    ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             shrinkResources false
         }

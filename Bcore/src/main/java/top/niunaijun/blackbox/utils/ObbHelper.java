@@ -76,6 +76,61 @@ public final class ObbHelper {
         return false;
     }
 
+    /**
+     * Mirrors Android/data/&lt;pkg&gt; into the virtual external data dir.
+     * Existing guest files are never overwritten (the guest may have written
+     * newer settings); only missing files are copied.
+     */
+    public static void ensureExternalDataAvailable(String packageName, int userId) {
+        try {
+            File real = new File(Environment.getExternalStorageDirectory(), "Android/data/" + packageName);
+            if (!real.isDirectory()) {
+                return;
+            }
+            File virtual = BEnvironment.getExternalDataDir(packageName, userId);
+            if (virtual == null) {
+                return;
+            }
+            long[] stats = new long[]{0, 0, 0};
+            mirrorTree(real, virtual, stats, 0);
+            LaunchTrace.log(TAG, "external data mirror done pkg=" + packageName
+                    + " copiedFiles=" + stats[0] + " copiedBytes=" + stats[1] + " skipped=" + stats[2]);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "ensureExternalDataAvailable failed", t);
+        }
+    }
+
+    private static void mirrorTree(File srcDir, File dstDir, long[] stats, int depth) {
+        if (depth > 24) {
+            return;
+        }
+        File[] children = srcDir.listFiles();
+        if (children == null) {
+            return;
+        }
+        if (!dstDir.exists() && !dstDir.mkdirs()) {
+            return;
+        }
+        for (File src : children) {
+            File dst = new File(dstDir, src.getName());
+            if (src.isDirectory()) {
+                mirrorTree(src, dst, stats, depth + 1);
+            } else if (src.isFile()) {
+                if (dst.exists()) {
+                    stats[2]++;
+                    continue;
+                }
+                try {
+                    copy(src, dst);
+                    stats[0]++;
+                    stats[1] += src.length();
+                } catch (Throwable t) {
+                    LaunchTrace.log(TAG, "external data copy failed for " + src, t);
+                }
+            }
+        }
+    }
+
     public static void ensureObbAvailable(String packageName, int userId) {
         synchronized (LOCK) {
             try {

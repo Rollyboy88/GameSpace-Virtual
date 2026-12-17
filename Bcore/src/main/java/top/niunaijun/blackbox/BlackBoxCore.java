@@ -1203,8 +1203,9 @@ public class BlackBoxCore extends ClientConfiguration {
         // virtual space /sdcard is redirected, so mirror the real OBB first.
         try {
             ObbHelper.ensureObbAvailable(packageName, userId);
+            ObbHelper.ensureExternalDataAvailable(packageName, userId);
         } catch (Throwable t) {
-            LaunchTrace.log(TAG, "OBB prepare failed for " + packageName, t);
+            LaunchTrace.log(TAG, "OBB/data prepare failed for " + packageName, t);
         }
 
         Intent launchIntentForPackage;

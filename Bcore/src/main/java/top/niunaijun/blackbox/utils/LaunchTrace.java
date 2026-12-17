@@ -37,7 +37,7 @@ public final class LaunchTrace {
     private static final String FILE_NAME = "launch_diag.log";
     private static final long MAX_BYTES = 256L * 1024L;
     private static final long TRIM_TARGET_BYTES = 128L * 1024L;
-    private static final int LOGCAT_LIMIT_BYTES = 1536 * 1024;
+    private static final int LOGCAT_LIMIT_BYTES = 4 * 1024 * 1024;
     private static final Object LOCK = new Object();
 
     private static volatile File sTraceFile;
@@ -304,6 +304,23 @@ public final class LaunchTrace {
         }
     }
 
+    /**
+     * Drops high-frequency UI noise (vsync spam can be megabytes per minute)
+     * but always keeps crash/anti-cheat/game lines.
+     */
+    private static boolean shouldKeepLogLine(String line) {
+        if (line.contains("ExitHook") || line.contains("FATAL") || line.contains("signal")
+                || line.contains("anogs") || line.contains("anort") || line.contains("ACE")
+                || line.contains("CrashKit") || line.contains("UE4") || line.contains("HDmpve")
+                || line.contains("pubg") || line.contains("PUBG") || line.contains("tombstone")) {
+            return true;
+        }
+        return !(line.contains("DisplayEventDispatcher") || line.contains("BLASTBufferQueue")
+                || line.contains("OpenGLRenderer") || line.contains("HWUI")
+                || line.contains("Choreographer") || line.contains("InsetsAnimationCtrlImpl")
+                || line.contains("vivo inside perf_lock") || line.contains("Vsync"));
+    }
+
     private static String readLogcatSnapshot() {
         java.lang.Process process = null;
         try {
@@ -315,6 +332,9 @@ public final class LaunchTrace {
                  BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    if (!shouldKeepLogLine(line)) {
+                        continue;
+                    }
                     out.append(line).append('\n');
                     if (out.length() > LOGCAT_LIMIT_BYTES) {
                         int cut = out.length() - LOGCAT_LIMIT_BYTES;

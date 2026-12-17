@@ -10,6 +10,7 @@
 #include <Hook/VMClassLoaderHook.h>
 #include <Hook/UnixFileSystemHook.h>
 #include <Hook/FileSystemHook.h>
+#include <Hook/ExitHook.h>
 #include <Hook/BinderHook.h>
 #include <Hook/DexFileHook.h>
 #include <Hook/RuntimeHook.h>
@@ -84,6 +85,7 @@ void nativeHook(JNIEnv *env) {
     BaseHook::init(env);
     UnixFileSystemHook::init(env);
     FileSystemHook::init();
+    ExitHook::init();
     VMClassLoaderHook::init(env);
 
     BinderHook::init(env);

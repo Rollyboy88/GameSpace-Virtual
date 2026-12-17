@@ -217,11 +217,18 @@ public final class ObbHelper {
     private static void mirror(File src, File dst) {
         long srcLen = src.length();
         try {
-            if (dst.exists() && dst.length() == srcLen && canRead(dst)) {
-                LaunchTrace.log(TAG, "obb already available: " + dst.getName());
-                return;
-            }
             if (dst.exists()) {
+                long dstLen = dst.length();
+                if (dstLen >= srcLen) {
+                    // Seed-only: the game may have patched/grown its OBB. Never
+                    // replace it with the pristine staged copy or the update
+                    // would be undone on every launch and re-downloaded forever.
+                    LaunchTrace.log(TAG, "obb already present (keeping, len=" + dstLen
+                            + " source=" + srcLen + "): " + dst.getName());
+                    return;
+                }
+                LaunchTrace.log(TAG, "obb shorter than source, replacing: " + dst.getName()
+                        + " " + dstLen + " < " + srcLen);
                 //noinspection ResultOfMethodCallIgnored
                 dst.delete();
             }

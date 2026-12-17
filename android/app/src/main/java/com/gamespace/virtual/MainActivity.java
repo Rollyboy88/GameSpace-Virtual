@@ -3,9 +3,14 @@ package com.gamespace.virtual;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.util.Base64;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,6 +18,8 @@ import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -41,6 +48,7 @@ public class MainActivity extends FlutterActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private MethodChannel channel;
     private MethodChannel.Result pendingImportResult;
+    private final Map<String, String> iconCache = new HashMap<>();
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -293,8 +301,10 @@ public class MainActivity extends FlutterActivity {
                     if (ai == null) continue;
                     String pkg = ai.packageName;
                     if (pkg == null || pkg.equals(self) || seen.contains(pkg)) continue;
-                    // Only user-installed apps (same filter as upstream NewBlackbox)
-                    if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                    // User-installed apps + updated system apps + popular preloaded apps
+                    boolean systemApp = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                    boolean updatedSystem = (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+                    if (systemApp && !updatedSystem && !isPopularPackage(pkg)) continue;
                     seen.add(pkg);
                     String label;
                     try {
@@ -305,6 +315,9 @@ public class MainActivity extends FlutterActivity {
                     Map<String, Object> m = new HashMap<>();
                     m.put("name", label);
                     m.put("package", pkg);
+                    m.put("icon", iconFor(pkg, ai));
+                    m.put("version", versionFor(pkg));
+                    m.put("size", apkSize(ai));
                     out.add(m);
                 } catch (Throwable ignored) {
                 }
@@ -344,6 +357,9 @@ public class MainActivity extends FlutterActivity {
                     Map<String, Object> m = new HashMap<>();
                     m.put("name", label);
                     m.put("package", pkg);
+                    m.put("icon", iconFor(pkg, ai));
+                    m.put("version", containerVersionFor(pkg));
+                    m.put("size", apkSize(ai));
                     out.add(m);
                 } catch (Throwable ignored) {
                 }
@@ -352,6 +368,111 @@ public class MainActivity extends FlutterActivity {
         }
         Collections.sort(out, (a, b) -> String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name"))));
         return out;
+    }
+
+    private boolean isPopularPackage(String pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toLowerCase();
+        return p.contains("pubg") || p.contains("bgmi") || p.contains("tencent")
+                || p.contains("freefire") || p.contains("free.fire") || p.contains("dts.")
+                || p.contains("garena") || p.contains("guardian")
+                || p.contains("facebook") || p.contains("twitter");
+    }
+
+    private Drawable loadIconDrawable(String packageName, ApplicationInfo ai) {
+        PackageManager pm = getPackageManager();
+        Drawable drawable = null;
+        try {
+            drawable = pm.getApplicationIcon(packageName);
+        } catch (Throwable ignored) {
+        }
+        if (drawable != null) return drawable;
+        String src = null;
+        try {
+            if (ai != null) {
+                src = ai.sourceDir != null ? ai.sourceDir : ai.publicSourceDir;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (src != null) {
+            try {
+                PackageInfo archive = pm.getPackageArchiveInfo(src, 0);
+                if (archive != null && archive.applicationInfo != null) {
+                    archive.applicationInfo.sourceDir = src;
+                    archive.applicationInfo.publicSourceDir = src;
+                    drawable = archive.applicationInfo.loadIcon(pm);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (drawable == null && ai != null) {
+            try {
+                drawable = ai.loadIcon(pm);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (drawable == null) {
+            try {
+                PackageManager bpm = BlackBoxCore.getPackageManager();
+                if (bpm != null) drawable = bpm.getApplicationIcon(packageName);
+            } catch (Throwable ignored) {
+            }
+        }
+        return drawable;
+    }
+
+    private String iconFor(String packageName, ApplicationInfo ai) {
+        if (packageName == null) return "";
+        String cached = iconCache.get(packageName);
+        if (cached != null) return cached;
+        Drawable drawable = loadIconDrawable(packageName, ai);
+        String encoded = "";
+        if (drawable != null) {
+            try {
+                int size = 96;
+                Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bitmap);
+                drawable.setBounds(0, 0, size, size);
+                drawable.draw(canvas);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!encoded.isEmpty()) {
+            iconCache.put(packageName, encoded);
+        }
+        return encoded;
+    }
+
+    private String versionFor(String packageName) {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(packageName, 0);
+            return info.versionName != null ? info.versionName : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private String containerVersionFor(String packageName) {
+        try {
+            PackageInfo info = BlackBoxCore.getBPackageManager()
+                    .getPackageInfo(packageName, 0, USER_ID);
+            return info != null && info.versionName != null ? info.versionName : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private long apkSize(ApplicationInfo ai) {
+        try {
+            if (ai != null && ai.sourceDir != null) {
+                return new File(ai.sourceDir).length();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
     }
 
     private Map<String, Object> addToContainer(String pkg) {
@@ -363,7 +484,7 @@ public class MainActivity extends FlutterActivity {
         }
         if (pkg.equals(getPackageName())) {
             res.put("success", false);
-            res.put("message", "GameSpace ko khud container me add nahi kar sakte");
+            res.put("message", "CODEX MASTER ko khud container me add nahi kar sakte");
             return res;
         }
         try {

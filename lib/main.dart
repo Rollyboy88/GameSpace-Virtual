@@ -1,18 +1,32 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const MethodChannel _engine = MethodChannel('gamespace/engine');
 
-const Color _bg = Color(0xFF0B0B12);
-const Color _card = Color(0xFF141422);
-const Color _accent = Color(0xFF8B5CF6);
-const Color _accent2 = Color(0xFF22D3EE);
+const Color _bg = Color(0xFF07070C);
+const Color _card = Color(0xD912121C);
+const Color _cardSolid = Color(0xFF12121C);
+const Color _accent = Color(0xFFFFB300);
+const Color _accent2 = Color(0xFF8B5CF6);
+const Color _success = Color(0xFF34D399);
 
 class AppEntry {
   final String name;
   final String packageName;
+  final String version;
+  final int size;
+  final Uint8List? icon;
 
-  const AppEntry({required this.name, required this.packageName});
+  const AppEntry({
+    required this.name,
+    required this.packageName,
+    this.version = '',
+    this.size = 0,
+    this.icon,
+  });
 }
 
 void main() {
@@ -32,7 +46,7 @@ class GameSpaceRoot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'GameSpace',
+      title: 'CODEX MASTER RAJ VIRTUAL',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -110,11 +124,64 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         final pkg = item['package']?.toString() ?? '';
         if (pkg.isEmpty) continue;
         final name = item['name']?.toString() ?? pkg;
-        out.add(AppEntry(name: name, packageName: pkg));
+        Uint8List? icon;
+        final iconRaw = item['icon']?.toString() ?? '';
+        if (iconRaw.isNotEmpty) {
+          try {
+            icon = base64Decode(iconRaw);
+          } catch (_) {
+            icon = null;
+          }
+        }
+        out.add(AppEntry(
+          name: name,
+          packageName: pkg,
+          version: item['version']?.toString() ?? '',
+          size: (item['size'] as num?)?.toInt() ?? 0,
+          icon: icon,
+        ));
       }
     }
     return out;
   }
+
+  String _formatSize(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '$bytes B';
+  }
+
+  String _metaFor(AppEntry app) {
+    final parts = <String>[];
+    if (app.version.isNotEmpty) parts.add('v${app.version}');
+    final size = _formatSize(app.size);
+    if (size.isNotEmpty) parts.add(size);
+    return parts.isEmpty ? app.packageName : parts.join('  •  ');
+  }
+
+  bool _isPopular(AppEntry app) {
+    final n = '${app.name} ${app.packageName}'.toLowerCase();
+    return n.contains('bgmi') ||
+        n.contains('pubg') ||
+        n.contains('free fire') ||
+        n.contains('freefire') ||
+        n.contains('gameguardian') ||
+        n.contains('game guardian') ||
+        n.contains('facebook') ||
+        n.contains('twitter') ||
+        n.contains('com.facebook.katana') ||
+        n.contains('com.twitter.android');
+  }
+
+  List<AppEntry> get _popularApps => _phoneApps.where(_isPopular).toList();
 
   Future<void> _checkPermission() async {
     try {
@@ -224,7 +291,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final sure = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: _card,
+        backgroundColor: _cardSolid,
         title: const Text('Remove app?'),
         content: Text('${app.name} ko container se remove karna hai? Iska virtual data bhi delete ho jayega.'),
         actions: [
@@ -321,65 +388,104 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     return Scaffold(
       backgroundColor: _bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(),
-            if (!_storageOk || !_overlayOk) _buildPermissionPanel(),
-            _buildTabs(),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : (_tab == 0 ? _buildPhoneTab(filtered) : _buildContainerTab()),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/images/codex_bg.jpg',
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            errorBuilder: (_, __, ___) => const ColoredBox(color: _bg),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  _bg.withValues(alpha: 0.34),
+                  _bg.withValues(alpha: 0.54),
+                  _bg.withValues(alpha: 0.80),
+                ],
+                stops: const [0.0, 0.42, 1.0],
+              ),
             ),
-          ],
-        ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                _buildHeader(),
+                if (!_storageOk || !_overlayOk) _buildPermissionPanel(),
+                _buildTabs(),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator(color: _accent))
+                      : (_tab == 0 ? _buildPhoneTab(filtered) : _buildContainerTab()),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
       child: Row(
         children: [
           Container(
-            width: 42,
-            height: 42,
+            width: 46,
+            height: 46,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(13),
-              gradient: const LinearGradient(
-                colors: [_accent, _accent2],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _accent.withValues(alpha: 0.65), width: 1.4),
               boxShadow: [
                 BoxShadow(
-                  color: _accent.withValues(alpha: 0.35),
+                  color: _accent.withValues(alpha: 0.28),
                   blurRadius: 16,
                   offset: const Offset(0, 4),
                 ),
               ],
             ),
-            child: const Icon(Icons.layers_rounded, color: Colors.white, size: 24),
+            clipBehavior: Clip.antiAlias,
+            child: Image.asset(
+              'assets/images/codex_logo.png',
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(
+                color: _cardSolid,
+                child: Icon(Icons.layers_rounded, color: _accent, size: 24),
+              ),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 11),
           const Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'GameSpace',
+                  'CODEX MASTER',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.2,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                    color: _accent,
                   ),
                 ),
-                SizedBox(height: 2),
+                SizedBox(height: 1),
                 Text(
-                  'Virtual Container  •  No Root',
-                  style: TextStyle(fontSize: 12, color: Colors.white54),
+                  'RAJ VIRTUAL  •  NO ROOT',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.8,
+                    color: Colors.white60,
+                  ),
                 ),
               ],
             ),
@@ -391,14 +497,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.2, color: _accent2),
+                    child: CircularProgressIndicator(strokeWidth: 2.2, color: _accent),
                   )
-                : const Icon(Icons.file_upload_outlined),
+                : const Icon(Icons.file_upload_outlined, color: _accent),
           ),
           IconButton(
             tooltip: 'Refresh',
             onPressed: _loading ? null : () => _loadAll(showLoader: false),
-            icon: const Icon(Icons.refresh_rounded),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
           ),
         ],
       ),
@@ -477,17 +583,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       decoration: BoxDecoration(
         color: _card,
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Row(
         children: [
-          _tabButton(0, 'Phone Apps', _phoneApps.length),
-          _tabButton(1, 'Container', _containerApps.length),
+          _tabButton(0, 'PHONE APPS', Icons.apps_rounded, _phoneApps.length),
+          _tabButton(1, 'MY CONTAINER', Icons.inventory_2_rounded, _containerApps.length),
         ],
       ),
     );
   }
 
-  Widget _tabButton(int index, String label, int count) {
+  Widget _tabButton(int index, String label, IconData icon, int count) {
     final selected = _tab == index;
     return Expanded(
       child: GestureDetector(
@@ -498,33 +605,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(11),
             gradient: selected
-                ? const LinearGradient(colors: [_accent, Color(0xFF6D28D9)])
+                ? const LinearGradient(colors: [Color(0xFFFFD54F), Color(0xFFFF9800)])
                 : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
+              Icon(icon, size: 15, color: selected ? const Color(0xFF1B1200) : Colors.white60),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  color: selected ? Colors.white : Colors.white60,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 11.5,
+                  letterSpacing: 0.3,
+                  color: selected ? const Color(0xFF1B1200) : Colors.white60,
                 ),
               ),
               const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: selected ? Colors.white24 : Colors.white10,
+                  color: selected ? Colors.black26 : Colors.white10,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
                   '$count',
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? Colors.white : Colors.white54,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? const Color(0xFF1B1200) : Colors.white54,
                   ),
                 ),
               ),
@@ -536,6 +646,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget _buildPhoneTab(List<AppEntry> filtered) {
+    final popular = _popularApps;
     return Column(
       children: [
         if (_error != null)
@@ -570,9 +681,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             onChanged: (v) => setState(() => _query = v),
             style: const TextStyle(fontSize: 14),
             decoration: InputDecoration(
-              hintText: 'Search apps...',
+              hintText: 'Search app / game...',
               hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
-              prefixIcon: const Icon(Icons.search_rounded, color: Colors.white38, size: 20),
+              prefixIcon: const Icon(Icons.search_rounded, color: _accent, size: 20),
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
@@ -589,23 +700,69 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 borderRadius: BorderRadius.circular(14),
                 borderSide: BorderSide.none,
               ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: _accent.withValues(alpha: 0.65)),
+              ),
             ),
+          ),
+        ),
+        if (popular.isNotEmpty && _query.trim().isEmpty)
+          _buildQuickAdd(popular),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          child: Row(
+            children: [
+              const Icon(Icons.android_rounded, color: _accent, size: 16),
+              const SizedBox(width: 6),
+              const Text(
+                'INSTALLED APPS',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                  color: Colors.white70,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${filtered.length} apps',
+                style: const TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+            ],
           ),
         ),
         Expanded(
           child: RefreshIndicator(
+            color: _accent,
             onRefresh: () => _loadAll(showLoader: false),
             child: filtered.isEmpty
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     children: [
-                      const SizedBox(height: 80),
-                      Icon(Icons.apps_outlined, size: 52, color: Colors.white.withValues(alpha: 0.18)),
+                      const SizedBox(height: 60),
+                      Icon(Icons.apps_outlined, size: 52, color: Colors.white.withValues(alpha: 0.22)),
                       const SizedBox(height: 12),
                       const Center(
                         child: Text(
                           'Koi app nahi mila',
                           style: TextStyle(color: Colors.white54, fontSize: 14),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Center(
+                        child: OutlinedButton.icon(
+                          onPressed: _importing ? null : _importPackage,
+                          icon: const Icon(Icons.file_upload_outlined, size: 17),
+                          label: const Text('APK / APKS Import karo'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _accent,
+                            side: BorderSide(color: _accent.withValues(alpha: 0.6)),
+                          ),
                         ),
                       ),
                     ],
@@ -622,21 +779,134 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildQuickAdd(List<AppEntry> apps) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 2, 16, 6),
+          child: Row(
+            children: [
+              Icon(Icons.bolt_rounded, color: _accent, size: 17),
+              SizedBox(width: 5),
+              Text(
+                'QUICK ADD  •  GAMES & SOCIAL',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.9,
+                  color: Colors.white70,
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 78,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            scrollDirection: Axis.horizontal,
+            itemCount: apps.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (ctx, i) {
+              final app = apps[i];
+              final added = _containerSet.contains(app.packageName);
+              final busy = _busy.contains(app.packageName);
+              return Container(
+                width: 178,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _card,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(
+                    color: added
+                        ? _success.withValues(alpha: 0.45)
+                        : _accent.withValues(alpha: 0.22),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    _avatar(app, size: 42),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            app.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            added ? 'Ready to launch' : 'Tap + to add',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: added ? _success : Colors.white38,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    if (busy)
+                      const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: _accent),
+                      )
+                    else
+                      GestureDetector(
+                        onTap: added ? () => _launchApp(app) : () => _addToContainer(app),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: added ? _success.withValues(alpha: 0.18) : _accent,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            added ? Icons.play_arrow_rounded : Icons.add_rounded,
+                            size: 20,
+                            color: added ? _success : const Color(0xFF1B1200),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 4),
+      ],
+    );
+  }
+
   Widget _buildPhoneTile(AppEntry app) {
     final added = _containerSet.contains(app.packageName);
     final busy = _busy.contains(app.packageName);
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: _card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(
+          color: added
+              ? _success.withValues(alpha: 0.35)
+              : Colors.white.withValues(alpha: 0.07),
+        ),
       ),
       child: Row(
         children: [
-          _avatar(app.name),
-          const SizedBox(width: 12),
+          _avatar(app, size: 50),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -645,60 +915,59 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   app.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   app.packageName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white38, fontSize: 11),
+                  style: const TextStyle(color: Colors.white38, fontSize: 10.5),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _metaFor(app),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _accent, fontSize: 10.5, fontWeight: FontWeight.w600),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
           if (busy)
             const SizedBox(
               width: 26,
               height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.4, color: _accent2),
+              child: CircularProgressIndicator(strokeWidth: 2.4, color: _accent),
             )
           else if (added)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF10B981).withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_circle_rounded, color: Color(0xFF34D399), size: 15),
-                  SizedBox(width: 4),
-                  Text(
-                    'Added',
-                    style: TextStyle(
-                      color: Color(0xFF34D399),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            FilledButton(
-              onPressed: () => _addToContainer(app),
-              style: FilledButton.styleFrom(
-                backgroundColor: _accent,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            OutlinedButton.icon(
+              onPressed: () => _launchApp(app),
+              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+              label: const Text('OPEN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _success,
+                side: BorderSide(color: _success.withValues(alpha: 0.6)),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 minimumSize: const Size(0, 34),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              child: const Text('Add', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            )
+          else
+            FilledButton.icon(
+              onPressed: () => _addToContainer(app),
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: const Text('ADD', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
+              style: FilledButton.styleFrom(
+                backgroundColor: _accent,
+                foregroundColor: const Color(0xFF1B1200),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
             ),
         ],
       ),
@@ -731,7 +1000,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   label: const Text('Import APK / APKS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   style: FilledButton.styleFrom(
                     backgroundColor: _accent,
-                    foregroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF1B1200),
                     minimumSize: const Size(0, 38),
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -798,7 +1067,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             children: [
               const Row(
                 children: [
-                  Icon(Icons.tips_and_updates_outlined, color: _accent2, size: 18),
+                  Icon(Icons.tips_and_updates_outlined, color: _accent, size: 18),
                   SizedBox(width: 8),
                   Text(
                     'Kaise use karein',
@@ -879,7 +1148,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
             child: Text(
               n,
-              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _accent2),
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: _accent),
             ),
           ),
           const SizedBox(width: 8),
@@ -906,8 +1175,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
       child: Row(
         children: [
-          _avatar(app.name),
-          const SizedBox(width: 12),
+          _avatar(app, size: 50),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -916,14 +1185,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   app.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   app.packageName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white38, fontSize: 11),
+                  style: const TextStyle(color: Colors.white38, fontSize: 10.5),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _metaFor(app),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _accent, fontSize: 10.5, fontWeight: FontWeight.w600),
                 ),
               ],
             ),
@@ -933,17 +1209,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             const SizedBox(
               width: 26,
               height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.4, color: _accent2),
+              child: CircularProgressIndicator(strokeWidth: 2.4, color: _accent),
             )
           else ...[
             FilledButton.icon(
               onPressed: () => _launchApp(app),
               icon: const Icon(Icons.play_arrow_rounded, size: 17),
-              label: const Text('Open', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              label: const Text('LAUNCH', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
               style: FilledButton.styleFrom(
                 backgroundColor: _accent,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                foregroundColor: const Color(0xFF1B1200),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 minimumSize: const Size(0, 34),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -961,7 +1237,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _avatar(String name) {
+  Widget _avatar(AppEntry app, {double size = 40}) {
     const palette = [
       Color(0xFF8B5CF6),
       Color(0xFF06B6D4),
@@ -971,20 +1247,43 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       Color(0xFF3B82F6),
       Color(0xFFEF4444),
     ];
+    final name = app.name;
     final color = palette[name.hashCode.abs() % palette.length];
+    final radius = size * 0.30;
+    if (app.icon != null && app.icon!.isNotEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        ),
+        child: Image.memory(
+          app.icon!,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => _letterAvatar(name, color, size, radius),
+        ),
+      );
+    }
+    return _letterAvatar(name, color, size, radius);
+  }
+
+  Widget _letterAvatar(String name, Color color, double size, double radius) {
     final letter = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
     return Container(
-      width: 40,
-      height: 40,
+      width: size,
+      height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.22),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: color.withValues(alpha: 0.35)),
       ),
       child: Text(
         letter,
-        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 17),
+        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: size * 0.42),
       ),
     );
   }

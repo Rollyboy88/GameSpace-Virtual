@@ -1,4 +1,4 @@
-# GameSpace — Virtual Container (No Root)
+# CODEX MASTER RAJ VIRTUAL — Virtual Container (No Root)
 
 Flutter UI + BlackBox virtual engine. Non-rooted Android phone par apps ko ek virtual container me clone karke chalane ke liye. Isme GameGuardian aur game (jaise BGMI) dono add karke container ke andar run kar sakte ho.
 
@@ -13,7 +13,7 @@ Flutter UI + BlackBox virtual engine. Non-rooted Android phone par apps ko ek vi
 - **Split APK support** — ABI/locale/density splits ka selection, split-aware classloader, base + split native libs copy
 - **GMS support** — container ke liye GMS install button/status
 - **Permissions panel** — All Files Access + Display over other apps (overlay) ke liye Grant buttons
-- **Flutter UI** — dark Material 3 UI
+- **Flutter UI** — CODEX MASTER RAJ VIRTUAL theme (logo header, poster background, app icons/version/size, quick-add for BGMI/PUBG/Free Fire/GameGuardian/X/Facebook)
 - **BlackBox engine** (Bcore) — no-root app virtualization, arm64-v8a + armeabi-v7a
 - **Android 16/17 hardening** — 16 KB ELF alignment, Chromium linker reservation hook, path normalization, libc file-open redirect hooks, server keep-alive bound service, WhiteBox crash fixes
 
@@ -35,7 +35,7 @@ Requirements: Flutter (stable), JDK 21, Android SDK (platform 36, build-tools 36
 ## Use kaise karein
 
 1. Phone me **GameGuardian** aur **game** normally install karo.
-2. GameSpace kholo, permission banner me **All Files Access** aur **Display over other apps** grant karo.
+2. **CODEX MASTER RAJ VIRTUAL** kholo, permission banner me **All Files Access** aur **Display over other apps** grant karo.
 3. **Phone Apps** tab se GameGuardian aur game dono ko **Add** karo. Agar game/GG split APK ya `.apks` bundle me hai to **Container** tab me **Import APK / APKS** button use karo.
 4. **Container** tab me pehle **GameGuardian** open karo, phir game open karo.
 5. GG ka floating menu game ke upar overlay permission ke saath dikhega.

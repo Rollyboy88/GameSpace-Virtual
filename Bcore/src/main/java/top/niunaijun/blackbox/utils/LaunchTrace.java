@@ -308,17 +308,18 @@ public final class LaunchTrace {
         java.lang.Process process = null;
         try {
             process = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "threadtime"});
+            // Keep the NEWEST lines: a crash at the end of the launch is what
+            // matters, so drop from the front instead of truncating the tail.
             StringBuilder out = new StringBuilder(8192);
             try (InputStream in = process.getInputStream();
                  BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                 String line;
-                int total = 0;
                 while ((line = reader.readLine()) != null) {
                     out.append(line).append('\n');
-                    total += line.length() + 1;
-                    if (total >= LOGCAT_LIMIT_BYTES) {
-                        out.append("...(truncated)\n");
-                        break;
+                    if (out.length() > LOGCAT_LIMIT_BYTES) {
+                        int cut = out.length() - LOGCAT_LIMIT_BYTES;
+                        int nl = out.indexOf("\n", cut);
+                        out.delete(0, nl >= 0 ? nl + 1 : cut);
                     }
                 }
             }

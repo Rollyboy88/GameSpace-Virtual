@@ -373,6 +373,15 @@ public class BActivityThread extends IBActivityThread.Stub {
             return;
         LaunchTrace.log(TAG, "handleBindApplication begin pkg=" + packageName + " process=" + processName
                 + " userId=" + getUserId());
+        try {
+            // Captures normal exits (System.exit / Runtime.exit). SIGKILL self-kills
+            // won't run hooks, but the trace still shows what happened before.
+            Runtime.getRuntime().addShutdownHook(new Thread(() ->
+                    LaunchTrace.log(TAG, "SHUTDOWN HOOK fired: guest process exiting pkg=" + packageName),
+                    "LaunchTraceShutdown"));
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "could not add shutdown hook", t);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // Must run before the guest application (or any WebView it may create) is initialized.
             String webViewSuffix = getUserId() + ":" + packageName + ":" + processName;

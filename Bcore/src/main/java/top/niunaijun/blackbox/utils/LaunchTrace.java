@@ -305,7 +305,7 @@ public final class LaunchTrace {
     }
 
     private static String readLogcatSnapshot() {
-        Process process = null;
+        java.lang.Process process = null;
         try {
             process = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "threadtime"});
             StringBuilder out = new StringBuilder(8192);

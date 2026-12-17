@@ -164,8 +164,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                             .resolveContentProvider(
                                     (String) auth, GET_META_DATA, BActivityThread.getUserId());
                     if (providerInfo == null) {
-                        
-                        return null;
+                        // Not an app inside the container: a real provider on the device, such
+                        // as the host's FileProvider that hands a game over as a content:// link.
+                        content = method.invoke(who, args);
+                        ContentProviderDelegate.update(content, (String) auth);
+                        return content;
                     }
 
                     

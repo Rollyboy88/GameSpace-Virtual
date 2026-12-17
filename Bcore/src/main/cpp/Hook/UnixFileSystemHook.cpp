@@ -6,11 +6,14 @@
 #include "UnixFileSystemHook.h"
 #import "JniHook/JniHook.h"
 #include "BaseHook.h"
+#include "../BoxCore.h"
 
 
 HOOK_JNI(jstring, canonicalize0, JNIEnv *env, jobject obj, jstring path) {
     jstring redirect = IO::redirectPath(env, path);
-    return orig_canonicalize0(env, obj, redirect);
+    jstring result = orig_canonicalize0(env, obj, redirect);
+    // Do not leak the host package name / engine layout through File.getCanonicalPath().
+    return BoxCore::normalizePath(env, result);
 }
 
 

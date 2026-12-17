@@ -58,18 +58,12 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
         } else {
             
             if (args != null && args.length > 0) {
-                for (int i = 0; i < args.length; i++) {
-                    Object arg = args[i];
-                    if (arg instanceof String) {
-                        String strArg = (String) arg;
-                        
-                        if (!isSystemProviderAuthority(strArg)) {
-                            
-                            args[i] = mAppPkg;
-                        }
-                    }
+                // Only the calling package (the first argument before Android 12) names the
+                // caller. Later strings are the request itself: an attribution tag, a file mode
+                // ("r"), a MIME type, a selection. They must reach the provider unchanged.
+                if (args[0] instanceof String && !isSystemProviderAuthority((String) args[0])) {
+                    args[0] = mAppPkg;
                 }
-                
                 AttributionSourceUtils.fixAttributionSourceInArgs(args);
             }
         }

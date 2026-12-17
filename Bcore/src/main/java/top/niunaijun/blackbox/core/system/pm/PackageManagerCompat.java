@@ -305,6 +305,13 @@ public class PackageManagerCompat {
         ai.publicSourceDir = sourceDir;
         ai.sourceDir = sourceDir;
         ai.uid = p.mExtras.appId;
+        if (p.applicationInfo.splitSourceDirs != null && p.applicationInfo.splitSourceDirs.length > 0) {
+            ai.splitSourceDirs = p.applicationInfo.splitSourceDirs;
+            if (p.applicationInfo.splitPublicSourceDirs != null) {
+                ai.splitPublicSourceDirs = p.applicationInfo.splitPublicSourceDirs;
+            }
+        }
+        hydrateSplitApkPathsFromHost(ai);
 
 
         if (BuildCompat.isL()) {
@@ -330,6 +337,60 @@ public class PackageManagerCompat {
         }
         fixJar(ai);
         return ai;
+    }
+
+    /**
+     * Cloned host apps keep their split APKs at the host's install paths. When the stored
+     * ApplicationInfo has no split paths (older installs, or Android 16+ where the path may
+     * not be copied), take them from the real package on the host.
+     */
+    private static void hydrateSplitApkPathsFromHost(ApplicationInfo ai) {
+        if (ai == null) {
+            return;
+        }
+        if (ai.splitSourceDirs != null && ai.splitSourceDirs.length > 0) {
+            return;
+        }
+        try {
+            ApplicationInfo hostAi = resolveHostInstalledApplicationInfo(ai.packageName);
+            if (hostAi == null || hostAi.splitSourceDirs == null || hostAi.splitSourceDirs.length == 0) {
+                return;
+            }
+            ai.splitSourceDirs = hostAi.splitSourceDirs;
+            ai.splitPublicSourceDirs = hostAi.splitPublicSourceDirs != null
+                    ? hostAi.splitPublicSourceDirs
+                    : hostAi.splitSourceDirs;
+            ai.splitNames = hostAi.splitNames;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static ApplicationInfo resolveHostInstalledApplicationInfo(String packageName) {
+        if (packageName == null) {
+            return null;
+        }
+        PackageManager pm = BlackBoxCore.getPackageManager();
+        if (pm == null) {
+            return null;
+        }
+        int hostUserId = BlackBoxCore.getHostUserId();
+        if (hostUserId >= 0) {
+            try {
+                java.lang.reflect.Method asUser = pm.getClass()
+                        .getMethod("getApplicationInfoAsUser", String.class, int.class, int.class);
+                asUser.setAccessible(true);
+                Object info = asUser.invoke(pm, packageName, 0, hostUserId);
+                if (info instanceof ApplicationInfo) {
+                    return (ApplicationInfo) info;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            return pm.getApplicationInfo(packageName, 0);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static boolean checkUseInstalledOrHidden(int flags, BPackageUserState state,

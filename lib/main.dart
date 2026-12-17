@@ -66,6 +66,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _loading = true;
   bool _storageOk = true;
   bool _overlayOk = true;
+  bool _gmsSupported = false;
+  bool _gmsInstalled = false;
+  bool _importing = false;
+  bool _gmsInstalling = false;
   int _sdk = 0;
   String? _error;
   int _tab = 0;
@@ -126,6 +130,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _checkGms() async {
+    try {
+      final res = await _engine.invokeMapMethod<String, dynamic>('gmsStatus');
+      if (!mounted || res == null) return;
+      setState(() {
+        _gmsSupported = res['supported'] == true;
+        _gmsInstalled = res['installed'] == true;
+      });
+    } catch (_) {
+      // ignore
+    }
+  }
+
   Future<void> _loadAll({bool showLoader = true}) async {
     if (showLoader && mounted) {
       setState(() {
@@ -134,6 +151,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       });
     }
     await _checkPermission();
+    await _checkGms();
     try {
       final phoneRaw = await _engine.invokeListMethod<dynamic>('phoneApps');
       final containerRaw = await _engine.invokeListMethod<dynamic>('containerApps');
@@ -255,6 +273,42 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _importPackage() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final res = await _engine.invokeMapMethod<String, dynamic>('importPackage');
+      if (res == null || res['cancelled'] == true) return;
+      final ok = res['success'] == true;
+      final msg = res['message']?.toString() ?? (ok ? 'Added' : 'Failed');
+      _toast(ok ? 'Container me add ho gaya' : 'Import: $msg');
+      if (ok) await _loadAll(showLoader: false);
+    } on PlatformException catch (e) {
+      _toast('Import: ${e.message ?? e.code}');
+    } catch (e) {
+      _toast('Import: $e');
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _installGms() async {
+    if (_gmsInstalling) return;
+    setState(() => _gmsInstalling = true);
+    try {
+      final res = await _engine.invokeMapMethod<String, dynamic>('installGms');
+      final ok = res?['success'] == true;
+      final msg = res?['message']?.toString() ?? (ok ? 'GMS installed' : 'GMS install failed');
+      _toast(msg);
+      await _checkGms();
+      if (ok) await _loadAll(showLoader: false);
+    } on PlatformException catch (e) {
+      _toast('GMS: ${e.message ?? e.code}');
+    } finally {
+      if (mounted) setState(() => _gmsInstalling = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = _query.trim().toLowerCase();
@@ -329,6 +383,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: 'Import APK / APKS',
+            onPressed: _importing ? null : _importPackage,
+            icon: _importing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2, color: _accent2),
+                  )
+                : const Icon(Icons.file_upload_outlined),
           ),
           IconButton(
             tooltip: 'Refresh',
@@ -645,6 +710,83 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       children: [
         Container(
           margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: _card,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _importing ? null : _importPackage,
+                  icon: _importing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.file_upload_outlined, size: 18),
+                  label: const Text('Import APK / APKS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _accent,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                  ),
+                ),
+              ),
+              if (_gmsSupported && !_gmsInstalled) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _gmsInstalling ? null : _installGms,
+                    icon: _gmsInstalling
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: _accent2),
+                          )
+                        : const Icon(Icons.cloud_download_outlined, size: 18),
+                    label: const Text('Install GMS', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent2,
+                      side: BorderSide(color: _accent2.withValues(alpha: 0.5)),
+                      minimumSize: const Size(0, 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                    ),
+                  ),
+                ),
+              ] else if (_gmsInstalled)
+                Container(
+                  margin: const EdgeInsets.only(left: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check_circle_rounded, color: Color(0xFF34D399), size: 15),
+                      SizedBox(width: 4),
+                      Text(
+                        'GMS Ready',
+                        style: TextStyle(color: Color(0xFF34D399), fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: _card,
@@ -669,6 +811,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _stepText('2', 'Phone Apps tab se dono ko container me Add karo'),
               _stepText('3', 'Container me pehle GameGuardian open karo, phir game'),
               _stepText('4', 'Game ke upar GG menu ke liye Overlay permission do'),
+              _stepText('5', 'Split APK ho to .apks bundle import karo'),
             ],
           ),
         ),

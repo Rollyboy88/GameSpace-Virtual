@@ -90,6 +90,7 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 import top.niunaijun.blackbox.fake.service.ISettingsProviderProxy;
 import top.niunaijun.blackbox.fake.service.FeatureFlagUtilsProxy;
 import top.niunaijun.blackbox.fake.service.WorkManagerProxy;
+import top.niunaijun.blackbox.fake.service.ISearchManagerProxy;
 
 
 
@@ -216,6 +217,8 @@ public class HookManager {
                 addInjector(new IFingerprintManagerProxy());
                 addInjector(new IGraphicsStatsProxy());
             }
+
+            addInjector(new ISearchManagerProxy());
             
             if (BuildCompat.isL()) {
                 addInjector(new IJobServiceProxy());

@@ -13,12 +13,15 @@ import android.content.pm.PackageParser;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.RemoteException;
+import android.provider.OpenableColumns;
 import android.text.TextUtils;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -41,6 +44,7 @@ import top.niunaijun.blackbox.entity.pm.InstallOption;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
 import top.niunaijun.blackbox.entity.pm.InstalledPackage;
 import top.niunaijun.blackbox.utils.AbiUtils;
+import top.niunaijun.blackbox.utils.BzFileUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.PackageParserCompat;
@@ -649,19 +653,73 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         long l = System.currentTimeMillis();
         InstallResult result = new InstallResult();
         File apkFile = null;
+        File stagedFile = null;
+        File extractedDir = null;
+        File packageToParse = null;
+        List<File> selectedSplits = null;
         try {
             if (!sUserManager.exists(userId)) {
                 sUserManager.createUser(userId);
             }
             if (option.isFlag(InstallOption.FLAG_URI_FILE)) {
-                apkFile = new File(BEnvironment.getCacheDir(), UUID.randomUUID().toString() + ".apk");
-                InputStream inputStream = BlackBoxCore.getContext().getContentResolver().openInputStream(Uri.parse(file));
-                FileUtils.copyFile(inputStream, apkFile);
+                Uri uri = Uri.parse(file);
+                String displayName = resolveDisplayName(uri);
+                boolean isApks = displayName != null
+                        && displayName.toLowerCase(java.util.Locale.ROOT).endsWith(".apks");
+                String suffix = isApks ? ".apks" : ".apk";
+                stagedFile = new File(BEnvironment.getCacheDir(), UUID.randomUUID().toString() + suffix);
+                InputStream inputStream = BlackBoxCore.getContext().getContentResolver().openInputStream(uri);
+                if (inputStream == null) {
+                    return result.installError("openInputStream returned null for uri: " + file);
+                }
+                BzFileUtils.copyFileOrThrow(inputStream, stagedFile);
             } else {
-                apkFile = new File(file);
+                stagedFile = new File(file);
             }
 
+            if (stagedFile == null) {
+                return result.installError("install source is null");
+            }
 
+            if (ApksBundleExtractor.isBundle(stagedFile)) {
+                if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
+                    return result.installError("Split APK bundles cannot be installed as system packages.");
+                }
+                extractedDir = new File(BEnvironment.getCacheDir(), "apks_" + UUID.randomUUID());
+                BzFileUtils.mkdirs(extractedDir);
+
+                List<File> extractedApks = ApksBundleExtractor.extract(stagedFile, extractedDir);
+                if (extractedApks == null || extractedApks.isEmpty()) {
+                    return result.installError("APKS bundle: no APK files found");
+                }
+
+                apkFile = pickBaseApk(extractedApks);
+                if (apkFile == null || !apkFile.exists()) {
+                    return result.installError("APKS bundle: could not find base APK");
+                }
+
+                selectedSplits = selectSplitApks(extractedApks, apkFile, BlackBoxCore.is64Bit());
+                if (selectedSplits == null) {
+                    return result.installError("APKS bundle: could not select compatible splits");
+                }
+                File selectedPackageDir = new File(extractedDir, "selected");
+                BzFileUtils.mkdirs(selectedPackageDir);
+                BzFileUtils.copyFile(apkFile, new File(selectedPackageDir, apkFile.getName()));
+                for (File split : selectedSplits) {
+                    if (split == null || !split.isFile()) {
+                        return result.installError("APKS bundle: selected split is missing");
+                    }
+                    BzFileUtils.copyFile(split, new File(selectedPackageDir, split.getName()));
+                }
+                packageToParse = selectedPackageDir;
+                // Parsed split paths point into the staging directory, so persist them with the app.
+                option.flags |= InstallOption.FLAG_STORAGE;
+                Slog.i(TAG, "APKS bundle: base=" + apkFile.getName()
+                        + " splits=" + selectedSplits.size());
+            } else {
+                apkFile = stagedFile;
+                packageToParse = apkFile;
+            }
 
             PackageInfo packageArchiveInfo = BlackBoxCore.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
             if (packageArchiveInfo == null) {
@@ -682,20 +740,47 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 Slog.w(TAG, "Installing potentially BlackBox-related app: " + packageName + ". Proceed with caution.");
             }
 
-            boolean support = AbiUtils.isSupport(apkFile);
+            ApplicationInfo hostApplicationInfo = null;
+            String[] splitApkPaths = null;
+            if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
+                try {
+                    hostApplicationInfo = BlackBoxCore.getPackageManager().getApplicationInfo(packageName, 0);
+                    splitApkPaths = hostApplicationInfo.splitSourceDirs;
+                } catch (PackageManager.NameNotFoundException e) {
+                    return result.installError(packageName,
+                            "The host app is no longer installed; refresh the installed-app list and retry.");
+                }
+            } else if (selectedSplits != null && !selectedSplits.isEmpty()) {
+                splitApkPaths = new String[selectedSplits.size()];
+                for (int i = 0; i < selectedSplits.size(); i++) {
+                    splitApkPaths[i] = selectedSplits.get(i).getAbsolutePath();
+                }
+            }
+
+            boolean support = AbiUtils.isSupportPackage(apkFile, splitApkPaths);
             if (!support) {
                 String msg = packageArchiveInfo.applicationInfo.loadLabel(BlackBoxCore.getPackageManager()) + "[" + packageArchiveInfo.packageName + "]";
                 return result.installError(packageArchiveInfo.packageName,
                         msg + "\n" + (BlackBoxCore.is64Bit() ? "The box does not support 32-bit Application" : "The box does not support 64-bit Application"));
             }
-            PackageParser.Package aPackage = parserApk(apkFile.getAbsolutePath());
+            PackageParser.Package aPackage = parserApk(packageToParse.getAbsolutePath());
             if (aPackage == null) {
                 return result.installError("parser apk error.");
+            }
+            if (aPackage.applicationInfo != null && selectedSplits != null
+                    && !selectedSplits.isEmpty()) {
+                aPackage.applicationInfo.splitSourceDirs = ApksSplitSourcePaths.resolve(
+                        selectedSplits, aPackage.applicationInfo.splitSourceDirs);
+                aPackage.applicationInfo.splitPublicSourceDirs =
+                        aPackage.applicationInfo.splitSourceDirs.clone();
+                Slog.i(TAG, "APKS bundle split handoff: package=" + aPackage.packageName
+                        + " selected=" + selectedSplits.size()
+                        + " nativeAndCodeInputs=" + aPackage.applicationInfo.splitSourceDirs.length);
             }
             result.packageName = aPackage.packageName;
 
             if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
-                aPackage.applicationInfo = BlackBoxCore.getPackageManager().getPackageInfo(aPackage.packageName, 0).applicationInfo;
+                aPackage.applicationInfo = hostApplicationInfo;
             }
             BPackageSettings bPackageSettings = mSettings.getPackageLPw(aPackage.packageName, aPackage, option);
 
@@ -717,13 +802,183 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             return result;
         } catch (Throwable t) {
             t.printStackTrace();
+            result.installError(TextUtils.isEmpty(t.getMessage()) ? "Failed to install package." : t.getMessage());
         } finally {
-            if (apkFile != null && option.isFlag(InstallOption.FLAG_URI_FILE)) {
-                FileUtils.deleteDir(apkFile);
+            if (stagedFile != null && option.isFlag(InstallOption.FLAG_URI_FILE)) {
+                BzFileUtils.deleteDir(stagedFile);
+            }
+            if (extractedDir != null) {
+                BzFileUtils.deleteDir(extractedDir);
             }
             Slog.d(TAG, "install finish: " + (System.currentTimeMillis() - l) + "ms");
         }
         return result;
+    }
+
+    private String resolveDisplayName(Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        Cursor cursor = null;
+        try {
+            cursor = BlackBoxCore.getContext()
+                    .getContentResolver()
+                    .query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor == null) {
+                return null;
+            }
+            int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+            if (index < 0 || !cursor.moveToFirst()) {
+                return null;
+            }
+            return cursor.getString(index);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+    }
+
+    private static File pickBaseApk(List<File> apks) {
+        if (apks == null || apks.isEmpty()) {
+            return null;
+        }
+        for (File f : apks) {
+            if (f == null) continue;
+            String n = f.getName();
+            if (n == null) continue;
+            String lower = n.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals("base.apk")) {
+                return f;
+            }
+            if (lower.contains("base-master") || lower.contains("base_master") || lower.endsWith("base-master.apk")) {
+                return f;
+            }
+        }
+        File best = null;
+        long bestSize = -1;
+        for (File f : apks) {
+            if (f == null) continue;
+            long size = f.length();
+            if (size > bestSize) {
+                bestSize = size;
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    private static List<File> selectSplitApks(List<File> apks, File baseApk, boolean is64Bit) {
+        if (apks == null || apks.isEmpty() || baseApk == null) {
+            return Collections.emptyList();
+        }
+        String targetAbi = getTargetAbi(is64Bit);
+        String targetDensity = getTargetDensity();
+        java.util.Locale locale = java.util.Locale.getDefault();
+        String targetLocale = locale.toLanguageTag().replace('_', '-').toLowerCase(java.util.Locale.ROOT);
+
+        ArrayList<File> result = new ArrayList<>();
+        for (File split : apks) {
+            if (split == null || split.equals(baseApk)) {
+                continue;
+            }
+            String abi = findAbiToken(split.getName());
+            String density = findDensityToken(split.getName());
+
+            if (abi != null && (targetAbi == null || !targetAbi.equals(abi))) {
+                continue;
+            }
+            if (density != null && targetDensity != null && !targetDensity.equals(density)) {
+                continue;
+            }
+            if (!ApksLocaleSplitMatcher.matches(split.getName(), targetLocale)) {
+                continue;
+            }
+
+            // Preserve feature and other non-ABI splits. PackageParser validates
+            // the complete selected cluster and supplies their real split names.
+            result.add(split);
+        }
+        return result;
+    }
+
+    private static String getTargetAbi(boolean is64Bit) {
+        try {
+            return ApksAbiSplitMatcher.selectTargetAbi(android.os.Build.SUPPORTED_ABIS, is64Bit);
+        } catch (Throwable ignored) {
+        }
+        return is64Bit ? "arm64_v8a" : "armeabi_v7a";
+    }
+
+    private static String findAbiToken(String name) {
+        String[] tokens = new String[]{
+                "arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86", "mips64", "mips"
+        };
+        String normalizedSuffix = getSplitTargetingSuffix(name).toLowerCase(java.util.Locale.ROOT)
+                .replace('-', '_').replace('.', '_');
+        String searchableSuffix = "_" + normalizedSuffix + "_";
+        for (String token : tokens) {
+            if (searchableSuffix.contains("_" + token + "_")) {
+                return token;
+            }
+        }
+        return null;
+    }
+
+    private static String getTargetDensity() {
+        try {
+            int densityDpi = android.content.res.Resources.getSystem().getDisplayMetrics().densityDpi;
+            if (densityDpi >= 560) return "xxxhdpi";
+            if (densityDpi >= 400) return "xxhdpi";
+            if (densityDpi >= 280) return "xhdpi";
+            if (densityDpi >= 227) return "hdpi";
+            if (densityDpi >= 187) return "tvdpi";
+            if (densityDpi >= 140) return "mdpi";
+            if (densityDpi > 0) return "ldpi";
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static String findDensityToken(String name) {
+        String[] tokens = new String[]{"xxxhdpi", "xxhdpi", "xhdpi", "tvdpi", "hdpi", "mdpi", "ldpi"};
+        String[] suffixTokens = getSplitTargetingSuffix(name).toLowerCase(java.util.Locale.ROOT)
+                .replace('-', '_').split("_");
+        for (String token : tokens) {
+            for (String suffixToken : suffixTokens) {
+                if (token.equals(suffixToken)) {
+                    return token;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String getSplitTargetingSuffix(String fileName) {
+        if (TextUtils.isEmpty(fileName)) {
+            return "";
+        }
+        String normalized = fileName.replace('\\', '/');
+        int pathSeparator = normalized.lastIndexOf('/');
+        if (pathSeparator >= 0) {
+            normalized = normalized.substring(pathSeparator + 1);
+        }
+        normalized = normalized.toLowerCase(java.util.Locale.ROOT);
+        if (normalized.endsWith(".apk")) {
+            normalized = normalized.substring(0, normalized.length() - 4);
+        }
+
+        int marker = normalized.indexOf("config.");
+        if (marker < 0) {
+            marker = normalized.indexOf("config-");
+        }
+        if (marker >= 0) {
+            return normalized.substring(marker + 7);
+        }
+        int suffixStart = normalized.indexOf('-');
+        return suffixStart >= 0 ? normalized.substring(suffixStart + 1) : normalized;
     }
 
     private PackageParser.Package parserApk(String file) {

@@ -1,5 +1,6 @@
 package com.gamespace.virtual;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -34,10 +35,12 @@ import top.niunaijun.blackbox.entity.pm.InstallResult;
 public class MainActivity extends FlutterActivity {
     private static final String CHANNEL = "gamespace/engine";
     private static final int USER_ID = 0;
+    private static final int REQ_IMPORT_APK = 4107;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private MethodChannel channel;
+    private MethodChannel.Result pendingImportResult;
 
     @Override
     public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
@@ -99,12 +102,124 @@ public class MainActivity extends FlutterActivity {
                     result.success(true);
                     break;
                 }
+                case "importPackage":
+                    openImportPicker(result);
+                    break;
+                case "gmsStatus":
+                    result.success(gmsStatus());
+                    break;
+                case "installGms":
+                    runAsync(result, this::installGms);
+                    break;
                 default:
                     result.notImplemented();
             }
         } catch (Throwable t) {
             result.error("ENGINE_ERROR", String.valueOf(t.getMessage()), null);
         }
+    }
+
+    private void openImportPicker(MethodChannel.Result result) {
+        try {
+            if (pendingImportResult != null) {
+                pendingImportResult.success(importResult(false, true, "Another import is already in progress"));
+            }
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/vnd.android.package-archive",
+                    "application/octet-stream",
+                    "application/zip",
+                    "application/x-zip-compressed"
+            });
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            pendingImportResult = result;
+            startActivityForResult(intent, REQ_IMPORT_APK);
+        } catch (Throwable t) {
+            pendingImportResult = null;
+            result.error("IMPORT_ERROR", String.valueOf(t.getMessage()), null);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_IMPORT_APK) {
+            return;
+        }
+        MethodChannel.Result result = pendingImportResult;
+        pendingImportResult = null;
+        if (result == null) {
+            return;
+        }
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            result.success(importResult(false, true, "Cancelled"));
+            return;
+        }
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable ignored) {
+        }
+        runAsync(result, () -> importPackageUri(uri));
+    }
+
+    private Map<String, Object> importPackageUri(Uri uri) {
+        Map<String, Object> res = new HashMap<>();
+        try {
+            InstallResult r = BlackBoxCore.get().installPackageAsUser(uri, USER_ID);
+            boolean ok = r != null && r.success;
+            res.put("success", ok);
+            res.put("cancelled", false);
+            res.put("message", ok ? "Container me add ho gaya"
+                    : (r != null && r.msg != null ? r.msg : "Install failed"));
+        } catch (Throwable t) {
+            res.put("success", false);
+            res.put("cancelled", false);
+            res.put("message", "Install failed: " + t.getMessage());
+        }
+        return res;
+    }
+
+    private Map<String, Object> importResult(boolean success, boolean cancelled, String message) {
+        Map<String, Object> res = new HashMap<>();
+        res.put("success", success);
+        res.put("cancelled", cancelled);
+        res.put("message", message);
+        return res;
+    }
+
+    private Map<String, Object> gmsStatus() {
+        Map<String, Object> map = new HashMap<>();
+        boolean supported = false;
+        boolean installed = false;
+        try {
+            supported = BlackBoxCore.get().isSupportGms();
+        } catch (Throwable ignored) {
+        }
+        try {
+            installed = BlackBoxCore.get().isInstallGms(USER_ID);
+        } catch (Throwable ignored) {
+        }
+        map.put("supported", supported);
+        map.put("installed", installed);
+        return map;
+    }
+
+    private Map<String, Object> installGms() {
+        Map<String, Object> res = new HashMap<>();
+        try {
+            InstallResult r = BlackBoxCore.get().installGms(USER_ID);
+            boolean ok = r != null && r.success;
+            res.put("success", ok);
+            res.put("message", ok ? "GMS install ho gaya"
+                    : (r != null && r.msg != null ? r.msg : "GMS install failed"));
+        } catch (Throwable t) {
+            res.put("success", false);
+            res.put("message", "GMS install failed: " + t.getMessage());
+        }
+        return res;
     }
 
     private void runAsync(MethodChannel.Result result, Callable<Object> task) {

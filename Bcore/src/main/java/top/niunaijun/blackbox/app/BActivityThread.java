@@ -358,12 +358,36 @@ public class BActivityThread extends IBActivityThread.Stub {
     public synchronized void handleBindApplication(String packageName, String processName) {
         if (isInit())
             return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Must run before the guest application (or any WebView it may create) is initialized.
+            String webViewSuffix = getUserId() + ":" + packageName + ":" + processName;
+            try {
+                WebView.setDataDirectorySuffix(webViewSuffix);
+            } catch (RuntimeException e) {
+                Slog.e(TAG, "Failed to set WebView data directory suffix before guest initialization: "
+                        + webViewSuffix, e);
+                throw e;
+            }
+        }
         try {
             CrashHandler.create();
         } catch (Throwable ignored) {
         }
 
-        PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, BActivityThread.getUserId());
+        int virtualUserId = BActivityThread.getUserId();
+        int hostUserId = BlackBoxCore.getHostUserId();
+        PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, virtualUserId);
+        if (packageInfo == null && hostUserId != virtualUserId) {
+            packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, hostUserId);
+        }
+        if (packageInfo == null && virtualUserId != 0) {
+            packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, 0);
+        }
+        if (packageInfo == null || packageInfo.applicationInfo == null) {
+            Slog.e(TAG, "handleBindApplication: PackageInfo is null for pkg=" + packageName
+                    + ", vUserId=" + virtualUserId + ", hostUserId=" + hostUserId);
+            return;
+        }
         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
         if (packageInfo.providers == null) {
             packageInfo.providers = new ProviderInfo[]{};
@@ -388,10 +412,6 @@ public class BActivityThread extends IBActivityThread.Stub {
                 StrictModeCompat.disableDeathOnFileUriExposure();
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WebView.setDataDirectorySuffix(getUserId() + ":" + packageName + ":" + processName);
-        }
-
         VirtualRuntime.setupRuntime(processName, applicationInfo);
 
         BRVMRuntime.get(BRVMRuntime.get().getRuntime()).setTargetSdkVersion(applicationInfo.targetSdkVersion);
@@ -400,6 +420,10 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
 
         NativeCore.init(Build.VERSION.SDK_INT);
+        if (applicationInfo.nativeLibraryDir != null
+                && new File(applicationInfo.nativeLibraryDir, "libchrome.so").isFile()) {
+            NativeCore.enableChromiumLinkerReservationCompatibility(applicationInfo.nativeLibraryDir);
+        }
         assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
 
@@ -633,18 +657,57 @@ public class BActivityThread extends IBActivityThread.Stub {
     
     private ClassLoader getClassLoader(android.content.pm.ApplicationInfo appInfo) {
         try {
-            
-            String sourceDir = appInfo.sourceDir;
-            if (sourceDir != null) {
-                return new dalvik.system.PathClassLoader(sourceDir, ClassLoader.getSystemClassLoader());
+            String dexPath = buildDexPath(appInfo);
+            if (dexPath != null && dexPath.length() > 0) {
+                return new dalvik.system.PathClassLoader(dexPath, ClassLoader.getSystemClassLoader());
             }
-            
-            
+
             return ClassLoader.getSystemClassLoader();
         } catch (Exception e) {
             Slog.w(TAG, "Error getting class loader: " + e.getMessage());
             return ClassLoader.getSystemClassLoader();
         }
+    }
+
+    private String buildDexPath(android.content.pm.ApplicationInfo appInfo) {
+        if (appInfo == null) {
+            return null;
+        }
+
+        java.util.LinkedHashSet<String> paths = new java.util.LinkedHashSet<>();
+
+        if (appInfo.sourceDir != null && appInfo.sourceDir.length() > 0) {
+            paths.add(appInfo.sourceDir);
+        }
+
+        if (appInfo.splitSourceDirs != null) {
+            for (String split : appInfo.splitSourceDirs) {
+                if (split != null && split.length() > 0) {
+                    paths.add(split);
+                }
+            }
+        }
+
+        if (appInfo.sharedLibraryFiles != null) {
+            for (String lib : appInfo.sharedLibraryFiles) {
+                if (lib != null && lib.length() > 0) {
+                    paths.add(lib);
+                }
+            }
+        }
+
+        if (paths.isEmpty()) {
+            return null;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        for (String path : paths) {
+            if (sb.length() > 0) {
+                sb.append(File.pathSeparator);
+            }
+            sb.append(path);
+        }
+        return sb.toString();
     }
 
     

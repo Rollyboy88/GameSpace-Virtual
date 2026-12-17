@@ -60,4 +60,33 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
             mConn.connected(name, service);
         }
     }
+
+    // Android 16+ signature (added to framework after this project was originally compiled).
+    // Intentionally NOT annotated with @Override to keep compatibility with older compile SDKs.
+    public void connected(ComponentName name, IBinder service, android.app.IBinderSession session, boolean dead)
+            throws RemoteException {
+        try {
+            java.lang.reflect.Method method = mConn.getClass().getMethod(
+                    "connected",
+                    ComponentName.class,
+                    IBinder.class,
+                    android.app.IBinderSession.class,
+                    boolean.class
+            );
+            method.invoke(mConn, mComponentName != null ? mComponentName : name, service, session, dead);
+            return;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RemoteException) {
+                throw (RemoteException) cause;
+            }
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
+            }
+        } catch (Throwable ignored) {
+            // fall through
+        }
+
+        connected(name, service, dead);
+    }
 }

@@ -96,6 +96,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _engine.setMethodCallHandler((call) async {
       if (call.method == 'onHostResume') {
         await _checkPermission();
+      } else if (call.method == 'onDiagnosticsSaved') {
+        _toast('Logs saved: ${call.arguments}', long: true);
       }
       return null;
     });

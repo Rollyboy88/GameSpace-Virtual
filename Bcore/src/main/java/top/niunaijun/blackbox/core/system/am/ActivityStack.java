@@ -393,8 +393,10 @@ public class ActivityStack {
 
             BRIActivityManager.get(BRActivityManagerNative.get().getDefault()).startActivity(appThread, BlackBoxCore.getHostPkg(), intent,
                     resolvedType, resultTo, resultWho, requestCode, flags, null, options);
+            LaunchTrace.log(TAG, "realStartActivityLocked ok: " + intent.getComponent());
         } catch (Throwable e) {
             e.printStackTrace();
+            LaunchTrace.log(TAG, "realStartActivityLocked failed: " + intent.getComponent(), e);
         }
         return 0;
     }

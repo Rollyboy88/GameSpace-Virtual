@@ -186,6 +186,8 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             }
 
             int taskId = BRIActivityManager.get(BRActivityManagerNative.get().getDefault()).getTaskForActivity(token, false);
+            LaunchTrace.log(TAG, "reporting onActivityCreated taskId=" + taskId
+                    + " target=" + (stubRecord.mTarget != null ? stubRecord.mTarget.getComponent() : null));
             BlackBoxCore.getBActivityManager().onActivityCreated(taskId, token, stubRecord.mActivityRecord);
 
             if(BuildCompat.isTiramisu()){

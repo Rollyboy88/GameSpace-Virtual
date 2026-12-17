@@ -854,6 +854,7 @@ public class BlackBoxCore extends ClientConfiguration {
         mClientConfiguration = clientConfiguration;
         LaunchTrace.init(context);
         LaunchTrace.log(TAG, "doAttachBaseContext pkg=" + safePackageName(context));
+        installTraceCrashHandler();
         
         
         installSystemHooks();
@@ -1057,6 +1058,34 @@ public class BlackBoxCore extends ClientConfiguration {
             return context != null ? context.getPackageName() : "null-context";
         } catch (Throwable t) {
             return "?";
+        }
+    }
+
+    private static volatile boolean sTraceCrashHandlerInstalled = false;
+
+    /**
+     * Records uncaught exceptions (any thread, any host process) into the
+     * shared launch trace before the process dies, so a guest crash is still
+     * visible after a black-screen launch failure.
+     */
+    private static void installTraceCrashHandler() {
+        if (sTraceCrashHandlerInstalled) {
+            return;
+        }
+        sTraceCrashHandlerInstalled = true;
+        try {
+            final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                try {
+                    LaunchTrace.log(TAG, "UNCAUGHT EXCEPTION in thread " + thread.getName(), throwable);
+                } catch (Throwable ignored) {
+                }
+                if (previous != null) {
+                    previous.uncaughtException(thread, throwable);
+                }
+            });
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "failed to install trace crash handler", t);
         }
     }
 

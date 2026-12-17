@@ -142,7 +142,37 @@ public class MainActivity extends FlutterActivity {
         res.put("ok", error == null);
         res.put("message", error == null ? "Launch request bhej diya" : error);
         res.put("trace", LaunchTrace.read());
+        scheduleDiagnosticsExport();
         return res;
+    }
+
+    /**
+     * After a launch attempt, wait for the guest process to start/crash and
+     * export the trace + logcat automatically if anything failed. The user no
+     * longer has to find the export button themselves.
+     */
+    private void scheduleDiagnosticsExport() {
+        mainHandler.postDelayed(() -> executor.execute(() -> {
+            try {
+                String trace = LaunchTrace.read();
+                boolean failed = trace.contains("UNCAUGHT EXCEPTION")
+                        || trace.contains("Critical error")
+                        || trace.contains("failed")
+                        || trace.contains("Unable to create process");
+                if (!failed) {
+                    return;
+                }
+                String path = LaunchTrace.exportLogs(this, true);
+                if (path != null) {
+                    mainHandler.post(() -> {
+                        if (channel != null) {
+                            channel.invokeMethod("onDiagnosticsSaved", path);
+                        }
+                    });
+                }
+            } catch (Throwable ignored) {
+            }
+        }), 18000);
     }
 
     private Map<String, Object> exportLogs(boolean includeLogcat) {

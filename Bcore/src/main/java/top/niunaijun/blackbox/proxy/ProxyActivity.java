@@ -46,6 +46,24 @@ public class ProxyActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        LaunchTrace.log(TAG, "onResume " + getClass().getName());
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        LaunchTrace.log(TAG, "onPause " + getClass().getName());
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        LaunchTrace.log(TAG, "onDestroy " + getClass().getName());
+    }
+
     public static class P0 extends ProxyActivity {
 
     }

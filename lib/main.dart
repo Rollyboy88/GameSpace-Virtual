@@ -1181,6 +1181,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               _stepText('3', 'Container me pehle GameGuardian open karo, phir game'),
               _stepText('4', 'Game ke upar GG menu ke liye Overlay permission do'),
               _stepText('5', 'Split APK ho to .apks bundle import karo'),
+              _stepText('6', 'Game ka OBB/data Download/CODEX_OBB ya CODEX_DATA me rakh sakte ho - launch par container me copy hota hai'),
             ],
           ),
         ),

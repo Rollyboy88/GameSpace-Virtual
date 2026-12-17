@@ -115,12 +115,18 @@ public final class ObbHelper {
             if (virtual == null) {
                 return;
             }
+            File staging = stagingDataDir(packageName);
+            if (staging != null && !staging.exists()) {
+                // Make the drop folder visible so the user can place the
+                // installed app's Android/data content there.
+                staging.mkdirs();
+            }
             File real = new File(Environment.getExternalStorageDirectory(), "Android/data/" + packageName);
-            File source = hasReadableFiles(real) ? real : stagingDataDir(packageName);
-            String sourceName = source == real ? "real" : "staging";
-            if (!source.isDirectory()) {
+            File source = hasReadableFiles(real) ? real : staging;
+            if (source == null || !source.isDirectory()) {
                 return;
             }
+            String sourceName = source == real ? "real" : "staging";
             long[] stats = new long[]{0, 0, 0};
             mirrorTree(source, virtual, stats, 0);
             LaunchTrace.log(TAG, "external data mirror done pkg=" + packageName + " source=" + sourceName
@@ -182,6 +188,10 @@ public final class ObbHelper {
                     LaunchTrace.log(TAG, "cannot create virtual obb dir " + virtual);
                     return;
                 }
+                File staging = stagingObbDir(packageName);
+                if (staging != null && !staging.exists()) {
+                    staging.mkdirs();
+                }
                 File real = realObbDir(packageName);
                 File source;
                 String sourceName;
@@ -191,7 +201,7 @@ public final class ObbHelper {
                 } else {
                     LaunchTrace.log(TAG, "real obb unavailable for " + packageName + " (" + real
                             + "), trying staging dir");
-                    source = stagingObbDir(packageName);
+                    source = staging;
                     sourceName = "staging";
                 }
                 File[] files = source != null ? source.listFiles() : null;

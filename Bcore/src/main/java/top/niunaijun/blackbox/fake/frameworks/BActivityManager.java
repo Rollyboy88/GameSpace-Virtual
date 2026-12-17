@@ -80,9 +80,14 @@ public class BActivityManager extends BlackManager<IBActivityManagerService> {
             IBActivityManagerService service = getService();
             if (service != null) {
                 service.restartProcess(packageName, processName, userId);
+            } else {
+                LaunchTrace.log(TAG, "restartProcess skipped: service null for " + packageName);
             }
         } catch (RemoteException e) {
             e.printStackTrace();
+            LaunchTrace.log(TAG, "restartProcess RemoteException", e);
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "restartProcess failed", t);
         }
     }
 

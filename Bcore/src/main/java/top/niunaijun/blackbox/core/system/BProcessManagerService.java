@@ -149,12 +149,18 @@ public class BProcessManagerService implements ISystemService {
 
     public void restartAppProcess(String packageName, String processName, int userId) {
         synchronized (mProcessLock) {
-            int callingUid = Binder.getCallingUid();
             int callingPid = Binder.getCallingPid();
-            ProcessRecord app = findProcessByPid(callingPid);;
+            ProcessRecord app = findProcessByPid(callingPid);
             if (app == null) {
                 String stubProcessName = getProcessName(BlackBoxCore.getContext(), callingPid);
                 int bpid = parseBPid(stubProcessName);
+                LaunchTrace.log(TAG, "restartAppProcess callingPid=" + callingPid
+                        + " stubProcess=" + stubProcessName + " bpid=" + bpid);
+                if (bpid < 0) {
+                    setLastProcessError("restartAppProcess: could not detect proxy slot for pid " + callingPid
+                            + " (stubProcess=" + stubProcessName + ")");
+                    return;
+                }
                 startProcessLocked(packageName, processName, userId, bpid, callingPid);
             }
         }
@@ -328,18 +334,21 @@ public class BProcessManagerService implements ISystemService {
     }
 
     private static String getProcessName(Context context, int pid) {
-        String processName = null;
-        ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        for (ActivityManager.RunningAppProcessInfo info : am.getRunningAppProcesses()) {
-            if (info.pid == pid) {
-                processName = info.processName;
-                break;
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            List<ActivityManager.RunningAppProcessInfo> processes =
+                    am != null ? am.getRunningAppProcesses() : null;
+            if (processes != null) {
+                for (ActivityManager.RunningAppProcessInfo info : processes) {
+                    if (info.pid == pid) {
+                        return info.processName;
+                    }
+                }
             }
+        } catch (Throwable t) {
+            LaunchTrace.log(TAG, "getProcessName failed for pid " + pid, t);
         }
-        if (processName == null) {
-            throw new RuntimeException("processName = null");
-        }
-        return processName;
+        return null;
     }
 
     public static int getPid(Context context, String processName) {

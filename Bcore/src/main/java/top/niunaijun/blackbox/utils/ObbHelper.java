@@ -37,6 +37,36 @@ public final class ObbHelper {
         }
     }
 
+    /**
+     * Android 11+ blocks Android/obb for other apps even with All Files Access,
+     * so OBB files can also be staged in Download/CODEX_OBB/&lt;pkg&gt; where the
+     * app can read them. Any version's files (whatever names they have) work.
+     */
+    private static File stagingObbDir(String packageName) {
+        try {
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            return new File(downloads, "CODEX_OBB/" + packageName);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean hasReadableFiles(File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            return false;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return false;
+        }
+        for (File f : files) {
+            if (f.isFile()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static File virtualObbDir(String packageName, int userId) {
         try {
             return BEnvironment.getExternalObbDir(packageName, userId);
@@ -46,19 +76,17 @@ public final class ObbHelper {
         }
     }
 
-    /** True when a real OBB exists that is not yet mirrored into the virtual space. */
+    /** True when an OBB exists (real or staged) that is not yet mirrored into the virtual space. */
     public static boolean needsPrepare(String packageName, int userId) {
         try {
-            File real = realObbDir(packageName);
-            if (real == null || !real.isDirectory()) {
-                return false;
-            }
-            File[] files = real.listFiles();
-            if (files == null) {
-                return false;
-            }
             File virtual = virtualObbDir(packageName, userId);
             if (virtual == null) {
+                return false;
+            }
+            File source = hasReadableFiles(realObbDir(packageName))
+                    ? realObbDir(packageName) : stagingObbDir(packageName);
+            File[] files = source != null ? source.listFiles() : null;
+            if (files == null) {
                 return false;
             }
             for (File src : files) {
@@ -134,19 +162,6 @@ public final class ObbHelper {
     public static void ensureObbAvailable(String packageName, int userId) {
         synchronized (LOCK) {
             try {
-                File real = realObbDir(packageName);
-                if (real == null || !real.isDirectory()) {
-                    LaunchTrace.log(TAG, "no real obb dir for " + packageName + " (" + real + ")");
-                    return;
-                }
-                File[] files = real.listFiles();
-                if (files == null || files.length == 0) {
-                    // Usually means missing storage permission for Android/obb.
-                    LaunchTrace.log(TAG, "real obb dir empty/unreadable for " + packageName
-                            + " canRead=" + real.canRead() + " listNull=" + (files == null));
-                    return;
-                }
-                LaunchTrace.log(TAG, "real obb dir " + real + " files=" + files.length);
                 File virtual = virtualObbDir(packageName, userId);
                 if (virtual == null) {
                     return;
@@ -155,6 +170,26 @@ public final class ObbHelper {
                     LaunchTrace.log(TAG, "cannot create virtual obb dir " + virtual);
                     return;
                 }
+                File real = realObbDir(packageName);
+                File source;
+                String sourceName;
+                if (hasReadableFiles(real)) {
+                    source = real;
+                    sourceName = "real";
+                } else {
+                    LaunchTrace.log(TAG, "real obb unavailable for " + packageName + " (" + real
+                            + "), trying staging dir");
+                    source = stagingObbDir(packageName);
+                    sourceName = "staging";
+                }
+                File[] files = source != null ? source.listFiles() : null;
+                if (files == null || files.length == 0) {
+                    LaunchTrace.log(TAG, "no obb files found for " + packageName
+                            + " (real and staging both empty/unreadable)");
+                    return;
+                }
+                LaunchTrace.log(TAG, "mirroring obb from " + sourceName + " dir " + source
+                        + " files=" + files.length);
                 for (File src : files) {
                     if (!src.isFile()) {
                         continue;
